@@ -44,9 +44,6 @@ jobs:
           - image: appointment-service
             context: backend
             file: backend/appointment-service/Dockerfile
-          - image: profile-notification-service
-            context: backend/profile-notification-service
-            file: backend/profile-notification-service/Dockerfile
           - image: frontend
             context: frontend
             file: frontend/Dockerfile

@@ -47,15 +47,9 @@ services:
       KC_ADMIN: ${KC_ADMIN}
       KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
       FRONTEND_ORIGINS: "http://localhost:${FRONTEND_PORT},http://localhost:${FRONTEND_DEV_PORT}"
-      TIKO_CLIENT_PASSWORD: ${TIKO_CLIENT_PASSWORD}
-      TIKO_AGENT_PASSWORD: ${TIKO_AGENT_PASSWORD}
-      TIKO_ADMIN_PASSWORD: ${TIKO_ADMIN_PASSWORD}
-      TIKO_AGENCY_AGENT_PASSWORD: ${TIKO_AGENCY_AGENT_PASSWORD}
-      TIKO_NOSITE_AGENT_PASSWORD: ${TIKO_NOSITE_AGENT_PASSWORD}
     volumes:
       - ./keycloak/bootstrap.sh:/bootstrap.sh:ro
       - gateway-secrets:/bootstrap
-      - staff-admin-secrets:/staff-admin-bootstrap
       - platform-secrets:/platform-bootstrap
     tmpfs:
       - /tmp
@@ -84,9 +78,6 @@ services:
       APPOINTMENTS_DB_NAME: ${APPOINTMENTS_DB_NAME}
       APPOINTMENTS_DB_USER: ${APPOINTMENTS_DB_USER}
       APPOINTMENTS_DB_PASSWORD: ${APPOINTMENTS_DB_PASSWORD}
-      PROFILES_DB_NAME: ${PROFILES_DB_NAME}
-      PROFILES_DB_USER: ${PROFILES_DB_USER}
-      PROFILES_DB_PASSWORD: ${PROFILES_DB_PASSWORD}
       PLATFORM_DB_NAME: ${PLATFORM_DB_NAME}
       PLATFORM_DB_USER: ${PLATFORM_DB_USER}
       PLATFORM_DB_PASSWORD: ${PLATFORM_DB_PASSWORD}
@@ -191,52 +182,6 @@ services:
       postgres:
         condition: service_healthy
 
-  profile-notification-service:
-    build: ./backend/profile-notification-service
-    environment:
-      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${PROFILES_DB_NAME}"
-      SPRING_DATASOURCE_USERNAME: ${PROFILES_DB_USER}
-      SPRING_DATASOURCE_PASSWORD: ${PROFILES_DB_PASSWORD}
-    tmpfs:
-      - /tmp
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    mem_limit: 512m
-    cpus: 0.75
-    restart: unless-stopped
-    networks:
-      - backend
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  staff-admin:
-    build: ./backend/staff-admin
-    environment:
-      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
-      TOKEN_ISSUER: http://localhost:${KEYCLOAK_PORT}/realms/tiko
-      TOKEN_JWKS_URL: http://keycloak:8080/realms/tiko/protocol/openid-connect/certs
-      SPRING_CONFIG_IMPORT: optional:file:/bootstrap/staff-admin.properties
-    volumes:
-      - staff-admin-secrets:/bootstrap:ro
-    # internal only: no published port, backend network only, reachable through the gateway
-    tmpfs:
-      - /tmp
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    mem_limit: 512m
-    cpus: 0.5
-    restart: unless-stopped
-    networks:
-      - backend
-    depends_on:
-      keycloak-init:
-        condition: service_completed_successfully
-      keycloak:
-        condition: service_healthy
-
   api-gateway:
     build:
       context: ./backend
@@ -310,7 +255,6 @@ volumes:
   keycloak-quarkus-cache:
   postgres-data:
   gateway-secrets:
-  staff-admin-secrets:
   platform-secrets:
 
 networks:
