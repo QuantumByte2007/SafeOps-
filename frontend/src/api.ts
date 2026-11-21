@@ -1,106 +1,210 @@
-import keycloak from './keycloak';
+/**
+ * THE api layer. Every screen gets its data from this file, and only from this file.
+ *
+ * Today it answers from an in-memory PROTOTYPE store (./api-memory.ts), because the backend does
+ * not support the target model yet. To plug the real backend in, rewrite the functions of `api`
+ * below with fetch() calls: the types and the error codes are the contract the screens rely on,
+ * so the screens do not change.
+ */
+import * as memory from './api-memory';
 
-// Calls go to /api on the same origin: nginx (docker) or the Vite dev proxy forwards them
-// to the api-gateway, which verifies the token and routes to the queue-service.
-const BASE = import.meta.env.VITE_API_BASE_URL ?? '';
+// ---------------------------------------------------------------- reference data
 
-export type Queue = { id: number; name: string; prefix: string; counter: string; avgServiceMinutes: number; waiting: number; estimatedWaitMinutes: number; open: boolean };
-export type WeeklyHours = { dayOfWeek: number; opensAt: string; closesAt: string };
-export type EstablishmentInput = Pick<Establishment, 'name' | 'category' | 'city' | 'shortName' | 'color' | 'tint' | 'address' | 'opensAt' | 'closesAt'>;
-export type QueueInput = { name: string; prefix: string; avgServiceMinutes: number; counter: string };
-export type Establishment = {
-  id: string; name: string; category: string; city: string; shortName: string; color: string; tint: string;
-  address: string; opensAt: string; closesAt: string; waiting: number; estimatedWaitMinutes: number; queues: Queue[];
-  active: boolean;
+export type OrgType = 'clinic' | 'agency' | 'counter';
+export const ORG_TYPES: OrgType[] = ['clinic', 'agency', 'counter'];
+
+export type PlanCode = 'ESSENTIEL' | 'PRO' | 'MULTI_SITES';
+export const PLAN_CODES: PlanCode[] = ['ESSENTIEL', 'PRO', 'MULTI_SITES'];
+
+/** Optional modules. Queues and appointments are in every plan. SMS is in none yet ("not active"). */
+export type ModuleCode = 'MANAGER_ROLE' | 'TICKET_TRANSFER' | 'BRANDING' | 'EXPORT' | 'REMINDERS' | 'AUDIT' | 'SMS';
+export const OPTIONAL_MODULES: ModuleCode[] = ['MANAGER_ROLE', 'TICKET_TRANSFER', 'BRANDING', 'EXPORT', 'REMINDERS', 'AUDIT', 'SMS'];
+
+/** One row of the plan table. Limits are provisional: they live in data, never in screen code. */
+export type Plan = {
+  code: PlanCode;
+  rank: number;
+  maxSites: number | null; // null = unlimited
+  maxStaff: number | null;
+  modules: ModuleCode[];
+  /** Price is not decided yet: null means "to be confirmed". */
+  monthlyPrice: number | null;
 };
-export type TicketStatus = 'WAITING' | 'CALLED' | 'SERVED' | 'NO_SHOW' | 'CANCELLED';
-export type Ticket = {
-  id: string; code: string; status: TicketStatus; establishmentId: string; establishmentName: string;
-  establishmentShortName: string; color: string; tint: string; queueId: number; queueName: string; counter: string;
-  ownerName: string; position: number; estimatedWaitMinutes: number; createdAt: string; calledAt: string | null;
-};
-export type Counter = { queue: Queue; current: Ticket | null; waiting: Ticket[] };
-export type AppointmentStatus = 'BOOKED' | 'CANCELLED' | 'COMPLETED' | 'NO_SHOW';
-export type Appointment = {
+
+export type OrgStatus = 'PENDING_PAYMENT' | 'ACTIVE' | 'PAST_DUE' | 'SUSPENDED' | 'CANCELLED';
+export const ORG_STATUSES: OrgStatus[] = ['PENDING_PAYMENT', 'ACTIVE', 'PAST_DUE', 'SUSPENDED', 'CANCELLED'];
+export type SuspensionReason = 'UNPAID' | 'MANUAL';
+
+export type Role = 'AGENT' | 'MANAGER' | 'ORG_ADMIN' | 'SUPER_ADMIN' | 'SUPPORT';
+export const ROLES: Role[] = ['AGENT', 'MANAGER', 'ORG_ADMIN', 'SUPER_ADMIN', 'SUPPORT'];
+
+// ---------------------------------------------------------------- organization space
+
+export type Organization = {
   id: string;
-  ownerSubject: string;
-  establishmentId: string;
-  organizationId: string;
-  queueId: number;
-  startsAt: string;
-  reason: string;
-  status: AppointmentStatus;
+  name: string;
+  type: OrgType;
+  plan: PlanCode;
+  /** Downgrade waiting for the next due date. */
+  pendingPlan: PlanCode | null;
+  status: OrgStatus;
+  suspensionReason: SuspensionReason | null;
+  /** ISO date (yyyy-mm-dd) of the next payment. */
+  dueDate: string | null;
   createdAt: string;
 };
-export type StaffMember = {
-  id: string;
-  username: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-  enabled: boolean;
+
+export type Site = {
+  id: string; orgId: string; name: string; city: string; address: string;
+  shortName: string; color: string; tint: string; opensAt: string; closesAt: string;
 };
-export type StaffInvitation = { id: string; username: string; temporaryPassword: string };
+export type SiteInput = Pick<Site, 'name' | 'city' | 'address' | 'shortName' | 'opensAt' | 'closesAt'> & { color?: string; tint?: string };
+
+export type Queue = {
+  id: string; siteId: string; name: string; prefix: string; counter: string;
+  avgServiceMinutes: number; open: boolean;
+  /** Random code printed in the QR. The organization and site are derived from it on the server. */
+  publicCode: string;
+  waiting: number; estimatedWaitMinutes: number;
+};
+export type QueueInput = Pick<Queue, 'name' | 'prefix' | 'counter' | 'avgServiceMinutes'>;
+
+export type TicketStatus = 'WAITING' | 'CALLED' | 'SERVED' | 'NO_SHOW' | 'CANCELLED';
+export type Ticket = {
+  id: string; code: string; status: TicketStatus; queueId: string; queueName: string; counter: string;
+  siteId: string; siteName: string; shortName: string; color: string; tint: string; orgType: OrgType;
+  customerName: string; position: number; estimatedWaitMinutes: number; createdAt: string; calledAt: string | null;
+  /** True when the organization is not active: the ticket can be read, not changed. */
+  readOnly: boolean;
+};
+export type Counter = { queue: Queue; current: Ticket | null; waiting: Ticket[]; otherQueues: Queue[] };
+
+export type AppointmentStatus = 'BOOKED' | 'CANCELLED' | 'COMPLETED' | 'NO_SHOW';
+export type Appointment = {
+  id: string; siteId: string; siteName: string; queueId: string; queueName: string;
+  startsAt: string; reason: string; customerName: string; email: string; status: AppointmentStatus;
+  orgType: OrgType; readOnly: boolean;
+};
+
+export type StaffMember = { id: string; name: string; email: string; role: Role; siteIds: string[]; active: boolean; you: boolean };
+export type StaffInput = { name: string; email: string; role: Role; siteIds: string[] };
+
+export type AuditEntry = { id: string; at: string; actor: string; action: string; detail: string };
+
+export type Session = {
+  user: { name: string; initials: string; role: Role; siteIds: string[] };
+  org: Organization;
+  plan: Plan;
+};
+
+export type Dashboard = { waiting: number; servedToday: number; appointmentsToday: number; openQueues: number };
+
+export type PlanChange = { effective: 'NOW' | 'NEXT_DUE_DATE'; plan: PlanCode; date: string };
+
+// ---------------------------------------------------------------- public (customers, no account)
+
+export type PublicQueue = {
+  code: string; available: boolean; orgType: OrgType;
+  queueName: string; open: boolean; waiting: number; estimatedWaitMinutes: number;
+  siteName: string; city: string; address: string; shortName: string; color: string; tint: string;
+  opensAt: string; closesAt: string;
+};
+export type BookingInput = { email: string; name: string; startsAt: string; reason: string };
+export type Booking = { appointment: Appointment; manageLink: string };
+
+// ---------------------------------------------------------------- signup
+
+export type SignupDraft = {
+  type: OrgType | null; plan: PlanCode | null;
+  orgName: string; adminName: string; email: string;
+  emailVerified: boolean; orgId: string | null; onboarded: boolean;
+};
+export type Checkout = {
+  plan: PlanCode; monthlyPrice: number | null;
+  periodStart: string; periodEnd: string; days: number; daysInMonth: number;
+  nextFullPayment: string;
+};
+export type OnboardingInput = { siteName: string; city: string; address: string; queueName: string; prefix: string; inviteEmail: string };
+
+// ---------------------------------------------------------------- prototype controls
+
+export type Scenario = { plan: PlanCode; status: OrgStatus; suspensionReason: SuspensionReason | null; role: Role; orgType: OrgType };
+
+// ---------------------------------------------------------------- errors
+
+/** Same shape the real server will use: an HTTP status and a stable code the screens translate. */
+export type ErrorCode =
+  | 'MODULE_LOCKED' | 'PLAN_LIMIT' | 'ORG_SUSPENDED' | 'ORG_NOT_ACTIVE' | 'FORBIDDEN' | 'NOT_FOUND'
+  | 'SERVICE_UNAVAILABLE' | 'LAST_ADMIN' | 'PLAN_CHANGE_BLOCKED' | 'APPOINTMENT_LIMIT' | 'QUEUE_CLOSED'
+  | 'SLOT_TAKEN' | 'INVALID' | 'READ_ONLY' | 'ALREADY_WAITING';
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  constructor(public status: number, public code: ErrorCode) { super(code); }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  // refresh the access token if it expires within 30 s
-  if (keycloak.authenticated) await keycloak.updateToken(30).catch(() => keycloak.login());
-  const res = await fetch(`${BASE}/api${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(keycloak.token ? { Authorization: `Bearer ${keycloak.token}` } : {}),
-      ...init.headers,
-    },
-  });
-  if (!res.ok) {
-    const body = await res.json().catch(() => null) as { message?: string; error?: string } | null;
-    throw new ApiError(res.status, body?.message || body?.error || res.statusText);
-  }
-  if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
-}
-
-const post = <T>(path: string, body?: unknown) =>
-  request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
-const put = <T>(path: string, body: unknown) =>
-  request<T>(path, { method: 'PUT', body: JSON.stringify(body) });
+// ---------------------------------------------------------------- the api
 
 export const api = {
-  establishments: () => request<Establishment[]>('/establishments'),
-  establishment: (id: string) => request<Establishment>(`/establishments/${encodeURIComponent(id)}`),
-  updateEstablishment: (id: string, input: EstablishmentInput) =>
-    put<Establishment>(`/establishments/${encodeURIComponent(id)}`, input),
-  schedule: (id: string) => request<WeeklyHours[]>(`/establishments/${encodeURIComponent(id)}/hours`),
-  replaceSchedule: (id: string, intervals: WeeklyHours[]) =>
-    put<WeeklyHours[]>(`/establishments/${encodeURIComponent(id)}/hours`, { intervals }),
-  createQueue: (id: string, input: QueueInput) =>
-    post<Queue>(`/establishments/${encodeURIComponent(id)}/queues`, input),
-  updateQueue: (queueId: number, input: QueueInput) => put<Queue>(`/queues/${queueId}`, input),
-  deleteQueue: (queueId: number) => request<void>(`/queues/${queueId}`, { method: 'DELETE' }),
-  takeTicket: (queueId: number) => post<Ticket>('/tickets', { queueId }),
-  ticket: (id: string) => request<Ticket>(`/tickets/${encodeURIComponent(id)}`),
-  cancelTicket: (id: string) => post<Ticket>(`/tickets/${encodeURIComponent(id)}/cancel`),
-  counter: (queueId: number) => request<Counter>(`/queues/${queueId}/counter`),
-  setQueueOpen: (queueId: number, open: boolean) => put<Counter>(`/queues/${queueId}/status`, { open }),
-  callNext: (queueId: number) => post<Counter>(`/queues/${queueId}/call-next`),
-  served: (ticketId: string) => post<Counter>(`/tickets/${encodeURIComponent(ticketId)}/served`),
-  noShow: (ticketId: string) => post<Counter>(`/tickets/${encodeURIComponent(ticketId)}/no-show`),
-  createAppointment: (input: Pick<Appointment, 'establishmentId' | 'queueId' | 'startsAt' | 'reason'>) =>
-    post<Appointment>('/appointments', input),
-  cancelAppointment: (id: string) => post<Appointment>(`/appointments/${encodeURIComponent(id)}/cancel`),
-  tenantAppointments: (establishmentId: string) =>
-    request<Appointment[]>(`/appointments?establishmentId=${encodeURIComponent(establishmentId)}`),
-  completeAppointment: (id: string) => post<Appointment>(`/appointments/${encodeURIComponent(id)}/complete`),
-  noShowAppointment: (id: string) => post<Appointment>(`/appointments/${encodeURIComponent(id)}/no-show`),
-  staff: (site: string) => request<StaffMember[]>(`/staff/sites/${encodeURIComponent(site)}/staff`),
-  inviteStaff: (site: string, input: { username: string; email: string; firstName: string; lastName: string }) =>
-    post<StaffInvitation>(`/staff/sites/${encodeURIComponent(site)}/staff`, input),
-};
+  /** The data hooks listen here and reload when data changed elsewhere (another screen, the switcher). */
+  subscribe: memory.subscribe,
 
-/** "position 1" -> "1er", 2 -> "2e" */
-export const ordinal = (n: number) => (n === 1 ? '1er' : `${n}e`);
+  plans: () => memory.call(memory.plans),
+
+  // organization space (staff)
+  session: () => memory.call(memory.session),
+  dashboard: (siteId: string) => memory.call(() => memory.dashboard(siteId)),
+  sites: () => memory.call(memory.sites),
+  createSite: (input: SiteInput) => memory.call(() => memory.createSite(input)),
+  updateSite: (id: string, input: SiteInput) => memory.call(() => memory.updateSite(id, input)),
+  queues: (siteId: string) => memory.call(() => memory.queues(siteId)),
+  createQueue: (siteId: string, input: QueueInput) => memory.call(() => memory.createQueue(siteId, input)),
+  updateQueue: (id: string, input: QueueInput) => memory.call(() => memory.updateQueue(id, input)),
+  deleteQueue: (id: string) => memory.call(() => memory.deleteQueue(id)),
+  counter: (queueId: string) => memory.call(() => memory.counter(queueId)),
+  setQueueOpen: (queueId: string, open: boolean) => memory.call(() => memory.setQueueOpen(queueId, open)),
+  callNext: (queueId: string) => memory.call(() => memory.callNext(queueId)),
+  served: (ticketId: string) => memory.call(() => memory.closeTicket(ticketId, 'SERVED')),
+  noShow: (ticketId: string) => memory.call(() => memory.closeTicket(ticketId, 'NO_SHOW')),
+  transferTicket: (ticketId: string, toQueueId: string) => memory.call(() => memory.transferTicket(ticketId, toQueueId)),
+  siteAppointments: (siteId: string) => memory.call(() => memory.siteAppointments(siteId)),
+  completeAppointment: (id: string) => memory.call(() => memory.closeAppointment(id, 'COMPLETED')),
+  noShowAppointment: (id: string) => memory.call(() => memory.closeAppointment(id, 'NO_SHOW')),
+  exportAppointments: (siteId: string) => memory.call(() => memory.exportAppointments(siteId)),
+  reminders: () => memory.call(memory.reminders),
+  setReminders: (on: boolean) => memory.call(() => memory.setReminders(on)),
+  staff: () => memory.call(memory.staff),
+  inviteStaff: (input: StaffInput) => memory.call(() => memory.inviteStaff(input)),
+  setStaffActive: (id: string, active: boolean) => memory.call(() => memory.setStaffActive(id, active)),
+  audit: () => memory.call(memory.audit),
+  changePlan: (plan: PlanCode) => memory.call(() => memory.changePlan(plan)),
+  payNow: () => memory.call(memory.payNow),
+
+  // public customer pages: reached by QR code or link, no account, no organization id sent
+  publicQueue: (code: string) => memory.call(() => memory.publicQueue(code)),
+  takeTicket: (code: string, name: string) => memory.call(() => memory.takeTicket(code, name)),
+  ticket: (id: string) => memory.call(() => memory.ticket(id)),
+  cancelTicket: (id: string) => memory.call(() => memory.cancelTicket(id)),
+  bookAppointment: (code: string, input: BookingInput) => memory.call(() => memory.bookAppointment(code, input)),
+  appointmentByToken: (token: string) => memory.call(() => memory.appointmentByToken(token)),
+  cancelAppointmentByToken: (token: string) => memory.call(() => memory.cancelAppointmentByToken(token)),
+
+  // signup
+  signup: () => memory.call(memory.signupDraft),
+  signupChoose: (type: OrgType, plan: PlanCode | null) => memory.call(() => memory.signupChoose(type, plan)),
+  signupAccount: (orgName: string, adminName: string, email: string) => memory.call(() => memory.signupAccount(orgName, adminName, email)),
+  signupVerifyEmail: () => memory.call(memory.signupVerifyEmail),
+  checkout: () => memory.call(memory.checkout),
+  pay: () => memory.call(memory.pay),
+  onboarding: (input: OnboardingInput) => memory.call(() => memory.onboarding(input)),
+
+  // platform console
+  organizations: () => memory.call(memory.organizations),
+
+  // PROTOTYPE only: the scenario switcher. The real backend will not have these.
+  prototype: {
+    scenario: () => memory.call(memory.scenario),
+    setScenario: (patch: Partial<Scenario>) => memory.call(() => memory.setScenario(patch)),
+    reset: () => memory.call(memory.reset),
+    simulateCall: (ticketId: string) => memory.call(() => memory.simulateCall(ticketId)),
+  },
+};

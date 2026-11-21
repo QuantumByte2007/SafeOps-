@@ -1,26 +1,117 @@
+import type { FormEvent, ReactNode } from 'react';
 import { Link } from 'wouter';
-import { CircleHelp, X } from 'lucide-react';
-import { ApiError } from '../api';
+import { Activity, CircleHelp, Lock, X } from 'lucide-react';
+import type { ModuleCode, Plan, PlanCode } from '../api';
+import { errorText, useT, type TKey } from '../i18n';
 
-export const localDateValue=(date:Date)=>{const year=date.getFullYear();const month=String(date.getMonth()+1).padStart(2,'0');const day=String(date.getDate()).padStart(2,'0');return `${year}-${month}-${day}`};
-export const appointmentDate=(value:string)=>new Date(value).toLocaleString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
-// Server messages are the contract (403 "no access to this establishment", 409 closed queue or
-// illegal ticket transition). Only the two known cases get a French sentence; everything else
-// is shown as received instead of being flattened into one misleading "duplicate ticket" text.
-export const errorText=(e:unknown)=>{
- if(e instanceof ApiError){
-  if(e.message==='you already hold a ticket in this queue')return 'Vous avez déjà un ticket dans cette file.';
-  if(e.message==='this queue is closed')return 'Cette file est fermée.';
-  return e.message;
- }
- return e instanceof Error?e.message:'Erreur inattendue';
-};
-
-export function Button({children,onClick,kind='dark',className='',type='button',disabled=false}:{children:React.ReactNode;onClick?:()=>void;kind?:'dark'|'light'|'teal'|'plain';className?:string;type?:'button'|'submit';disabled?:boolean}) {
-  return <button type={type} onClick={onClick} disabled={disabled} className={`${kind==='dark'?'btn-dark':kind==='light'?'btn-light':kind==='teal'?'btn-teal':'plain-button'} ${className}`} data-testid="button-action">{children}</button>;
+export function Button({ children, onClick, kind = 'dark', className = '', type = 'button', disabled = false, testId }: {
+  children: ReactNode; onClick?: () => void; kind?: 'dark' | 'light' | 'teal' | 'plain'; className?: string;
+  type?: 'button' | 'submit'; disabled?: boolean; testId?: string;
+}) {
+  const style = kind === 'dark' ? 'btn-dark' : kind === 'light' ? 'btn-light' : kind === 'teal' ? 'btn-teal' : 'plain-button';
+  return <button type={type} onClick={onClick} disabled={disabled} className={`${style} ${className}`} data-testid={testId}>{children}</button>;
 }
-export function Brand({dark=false}:{dark?:boolean}) { return <Link href="/" className="brand" data-testid="link-home"><span className="brand-mark"><i/><i/><i/><i/></span><span style={{fontWeight:800,letterSpacing:'-.06em',fontSize:22,color:dark?'#f6faf8':'#122235'}}>tiko<span style={{color:'#1fa38a'}}>.</span></span></Link> }
-export function Pill({children,tone='green'}:{children:React.ReactNode;tone?:'green'|'amber'|'red'|'gray'|'white'}) { const colors={green:['#e6f6ee','#258466'],amber:['#fff2dc','#ad6c12'],red:['#fff0ee','#cb5147'],gray:['#edf1ef','#6c7973'],white:['rgba(255,255,255,.12)','#dce8e2']};return <span className="status-pill" style={{background:colors[tone][0],color:colors[tone][1]}}>{children}</span> }
-export function SectionTitle({eyebrow,title,sub}:{eyebrow?:string;title:string;sub?:string}) { return <div className="section-title">{eyebrow&&<div className="label">{eyebrow}</div>}<h1>{title}</h1>{sub&&<p className="muted">{sub}</p>}</div> }
-export function ConfirmDialog({title,message,confirm,onClose,onConfirm}:{title:string;message:string;confirm:string;onClose:()=>void;onConfirm:()=>void}) {return <div className="overlay" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><div className="confirm-modal glass" role="dialog" aria-modal="true" aria-labelledby="confirm-heading"><button className="modal-x" onClick={onClose} aria-label="Fermer"><X size={17}/></button><span className="confirm-symbol"><CircleHelp size={22}/></span><h2 id="confirm-heading">{title}</h2><p>{message}</p><div className="modal-actions"><Button kind="light" onClick={onClose}>Garder</Button><button className="btn-danger" onClick={onConfirm}>{confirm}</button></div></div></div>}
-export function StatTile({title,value,sub,icon,accent}:{title:string;value:string;sub:string;icon:React.ReactNode;accent?:string}) {return <article className="stat-tile soft-card"><div className="stat-top"><span>{title}</span><i style={{color:accent||'#1fa38a'}}>{icon}</i></div><b>{value}</b><small>{sub}</small></article>}
+
+export function Brand({ dark = false, href = '/' }: { dark?: boolean; href?: string }) {
+  return (
+    <Link href={href} className="brand" data-testid="link-home">
+      <span className="brand-mark"><i /><i /><i /><i /></span>
+      <span className={`brand-word ${dark ? 'dark' : ''}`}>tiko<span>.</span></span>
+    </Link>
+  );
+}
+
+export type Tone = 'green' | 'amber' | 'red' | 'gray';
+export function Pill({ children, tone = 'green' }: { children: ReactNode; tone?: Tone }) {
+  return <span className={`status-pill tone-${tone}`}>{children}</span>;
+}
+
+export function SectionTitle({ eyebrow, title, sub }: { eyebrow?: string; title: string; sub?: string }) {
+  return <div className="section-title">{eyebrow && <div className="label">{eyebrow}</div>}<h1>{title}</h1>{sub && <p className="muted">{sub}</p>}</div>;
+}
+
+export function StatTile({ title, value, sub, icon }: { title: string; value: string; sub?: string; icon: ReactNode }) {
+  return <article className="stat-tile soft-card"><div className="stat-top"><span>{title}</span><i className="teal-text">{icon}</i></div><b>{value}</b>{sub && <small>{sub}</small>}</article>;
+}
+
+/** Marks example data. It goes away with the real backend. */
+export function PrototypeTag() {
+  const t = useT();
+  return <span className="proto-tag" title={t('proto.tagHint')}>{t('proto.tag')}</span>;
+}
+
+export const planName = (t: ReturnType<typeof useT>, code: PlanCode) => t(`plan.${code}` as TKey);
+
+/** The cheapest plan that contains a module: what the "included in ..." badge names. */
+export function lowestPlanWith(module: ModuleCode, plans: Plan[] | undefined): PlanCode | null {
+  return [...(plans ?? [])].sort((a, b) => a.rank - b.rank).find(p => p.modules.includes(module))?.code ?? null;
+}
+
+export function LockedBadge({ plan }: { plan: PlanCode | null }) {
+  const t = useT();
+  return <span className="lock-badge" data-testid="locked-badge"><Lock size={12} />{plan ? t('module.includedIn', { plan: planName(t, plan) }) : t('module.notActive')}</span>;
+}
+
+export function ErrorNote({ error, title }: { error: unknown; title?: string }) {
+  const t = useT();
+  if (!error) return null;
+  return <div className="offline-alert" role="alert"><Activity size={17} /><div><b>{title ?? t('common.actionFailed')}</b><span>{errorText(t, error)}</span></div></div>;
+}
+
+export function ConfirmDialog({ title, message, confirm, onClose, onConfirm }: { title: string; message: string; confirm: string; onClose: () => void; onConfirm: () => void }) {
+  const t = useT();
+  return (
+    <div className="overlay" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="confirm-modal glass" role="dialog" aria-modal="true" aria-labelledby="confirm-heading">
+        <button className="modal-x" onClick={onClose} aria-label={t('common.close')}><X size={17} /></button>
+        <span className="confirm-symbol"><CircleHelp size={22} /></span>
+        <h2 id="confirm-heading">{title}</h2>
+        <p>{message}</p>
+        <div className="modal-actions"><Button kind="light" onClick={onClose}>{t('common.keep')}</Button><button className="btn-danger" onClick={onConfirm}>{confirm}</button></div>
+      </div>
+    </div>
+  );
+}
+
+export function Modal({ eyebrow, title, onClose, onSubmit, submitLabel, busy, error, children }: {
+  eyebrow: string; title: string; onClose: () => void; onSubmit: (data: FormData) => void;
+  submitLabel: string; busy?: boolean; error?: unknown; children: ReactNode;
+}) {
+  const t = useT();
+  const submit = (e: FormEvent<HTMLFormElement>) => { e.preventDefault(); onSubmit(new FormData(e.currentTarget)); };
+  return (
+    <div className="overlay">
+      <form className="confirm-modal glass create-modal" onSubmit={submit}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}><X size={17} /></button>
+        <div className="label">{eyebrow}</div>
+        <h2>{title}</h2>
+        {children}
+        <ErrorNote error={error} />
+        <div className="modal-actions">
+          <button type="button" className="btn-light" onClick={onClose}>{t('common.cancel')}</button>
+          <button type="submit" className="btn-teal" disabled={busy}>{busy ? t('common.saving') : submitLabel}</button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/** Stand-in for a real QR code (a library will draw it): a stable pattern made from the code. */
+export function QrPlaceholder({ code, size = 88 }: { code: string; size?: number }) {
+  const cells = 11;
+  let seed = [...code].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const next = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed % 3 === 0; };
+  const corner = (x: number, y: number) => (x < 3 && y < 3) || (x > cells - 4 && y < 3) || (x < 3 && y > cells - 4);
+  const squares: ReactNode[] = [];
+  for (let y = 0; y < cells; y++) for (let x = 0; x < cells; x++) if (corner(x, y) || next()) squares.push(<rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" />);
+  return <svg className="qr-box" viewBox={`-1 -1 ${cells + 2} ${cells + 2}`} width={size} height={size} aria-hidden="true">{squares}</svg>;
+}
+
+export function downloadText(filename: string, text: string) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
+}

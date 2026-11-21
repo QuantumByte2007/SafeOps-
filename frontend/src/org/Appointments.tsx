@@ -1,0 +1,82 @@
+import { useState } from 'react';
+import { CalendarDays, Check, Download, X } from 'lucide-react';
+import { api, type Appointment, type AppointmentStatus } from '../api';
+import { formatDate, formatTime, useT, type TKey } from '../i18n';
+import { useApi } from '../shared/use-api';
+import { Button, ErrorNote, LockedBadge, Pill, downloadText, lowestPlanWith, type Tone } from '../shared/ui';
+import { PageTools, hasModule, useOrg } from './OrgSpace';
+
+const FILTERS = ['ALL', 'BOOKED', 'COMPLETED', 'NO_SHOW', 'CANCELLED'] as const;
+const TONES: Record<AppointmentStatus, Tone> = { BOOKED: 'green', COMPLETED: 'gray', NO_SHOW: 'red', CANCELLED: 'gray' };
+
+export function AppointmentsPage() {
+  const t = useT();
+  const { site, session, plans } = useOrg();
+  const siteId = site!.id;
+  const list = useApi(() => api.siteAppointments(siteId), [siteId]);
+  const reminders = useApi(() => api.reminders(), [session.plan.code]);
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]>('ALL');
+  const [selected, setSelected] = useState<Appointment | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const role = session.user.role;
+  const canExport = role === 'MANAGER' || role === 'ORG_ADMIN';
+  const exportUnlocked = hasModule(session, 'EXPORT');
+  const rows = (list.data ?? []).filter(a => filter === 'ALL' || a.status === filter);
+
+  const decide = (a: Appointment, kind: 'complete' | 'noShow') => {
+    setError(null);
+    (kind === 'complete' ? api.completeAppointment(a.id) : api.noShowAppointment(a.id)).then(() => setSelected(null)).catch(setError);
+  };
+  const exportCsv = () => { setError(null); api.exportAppointments(siteId).then(csv => downloadText(`appointments-${site!.shortName}.csv`, csv)).catch(setError); };
+
+  return (
+    <>
+      <ErrorNote error={error ?? list.error} />
+      <PageTools>
+        {FILTERS.map(f => <button key={f} onClick={() => setFilter(f)} className={filter === f ? 'selected' : ''}>{t(f === 'ALL' ? 'org.appointments.all' : `appointment.status.${f}` as TKey)}</button>)}
+        <div className="filter-date"><CalendarDays size={15} /> {t('org.appointments.count', { n: rows.length })}</div>
+        {canExport && <span className="tool-group"><button className="outline-action" onClick={exportCsv}><Download size={15} /> {t('org.appointments.export')}</button>{!exportUnlocked && <LockedBadge plan={lowestPlanWith('EXPORT', plans)} />}</span>}
+      </PageTools>
+      <div className="table-card soft-card">
+        <div className="table-caption"><span>{t('org.nav.appointments')}</span><span>{site!.name}</span></div>
+        <table>
+          <thead><tr><th>{t('org.appointments.when')}</th><th>{t('org.appointments.customer')}</th><th>{t('org.appointments.reason')}</th><th>{t('org.appointments.status')}</th></tr></thead>
+          <tbody>
+            {rows.length ? rows.map(a => (
+              <tr key={a.id} onClick={() => setSelected(a)} className="clickable-row">
+                <td className="table-time">{formatDate(a.startsAt, 'short')} · {formatTime(a.startsAt)}</td>
+                <td><span className="table-avatar">{a.customerName.slice(0, 2).toUpperCase()}</span>{a.customerName}<small className="cell-sub">{a.email}</small></td>
+                <td>{a.reason}<small className="cell-sub">{a.queueName}</small></td>
+                <td><Pill tone={TONES[a.status]}>{t(`appointment.status.${a.status}` as TKey)}</Pill></td>
+              </tr>
+            )) : <tr><td colSpan={4} className="muted">{list.data ? t('org.appointments.empty') : t('common.loading')}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+      <section className="settings-card soft-card reminder-card">
+        <div className="setting-row">
+          <span><b>{t('org.appointments.remindersTitle')}</b><small>{t('org.appointments.remindersText')}</small></span>
+          {reminders.data?.available
+            ? <button type="button" aria-pressed={reminders.data.enabled} disabled={role !== 'ORG_ADMIN'} onClick={() => api.setReminders(!reminders.data!.enabled).catch(setError)} className={`switch ${reminders.data.enabled ? 'on' : ''}`}><i /></button>
+            : <LockedBadge plan={lowestPlanWith('REMINDERS', plans)} />}
+        </div>
+        <div className="setting-row"><span><b>{t('module.SMS')}</b><small>{t('org.appointments.smsText')}</small></span><LockedBadge plan={null} /></div>
+      </section>
+      {selected && (
+        <div className="drawer-backdrop" onClick={() => setSelected(null)}>
+          <aside className="detail-drawer" onClick={e => e.stopPropagation()}>
+            <div className="drawer-top"><div className="label">{t('org.appointments.drawer')}</div><button className="icon-button" onClick={() => setSelected(null)} aria-label={t('common.close')}><X size={17} /></button></div>
+            <Pill tone={TONES[selected.status]}>{t(`appointment.status.${selected.status}` as TKey)}</Pill>
+            <h2>{selected.customerName}</h2>
+            <p>{selected.reason} · {selected.queueName}</p>
+            <div className="drawer-fact"><CalendarDays size={16} /> {formatDate(selected.startsAt)} · {formatTime(selected.startsAt)}</div>
+            <div className="drawer-fact">{selected.email}</div>
+            {selected.status === 'BOOKED'
+              ? <div className="drawer-actions"><Button kind="teal" onClick={() => decide(selected, 'complete')}><Check size={16} /> {t('org.appointments.complete')}</Button><button className="outline-action" onClick={() => decide(selected, 'noShow')}>{t('org.appointments.noShow')}</button></div>
+              : <p className="muted">{t('org.appointments.closed')}</p>}
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}

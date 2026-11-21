@@ -1,10 +1,13 @@
 import { createRoot } from 'react-dom/client';
 
 import App from './App';
-import { AuthProvider } from './auth';
 import { ErrorBoundary } from '@/components/error-boundary';
+import { DIR, LOCALE } from './i18n';
 
 import './index.css';
+
+document.documentElement.lang = LOCALE.slice(0, 2);
+document.documentElement.dir = DIR;
 
 createRoot(document.getElementById('root')!, {
   // Keeps caught errors off reportError(), which would raise the dev overlay.
@@ -13,9 +16,6 @@ createRoot(document.getElementById('root')!, {
   },
 }).render(
   <ErrorBoundary>
-    {/* AuthProvider runs keycloak.init() (Authorization Code + PKCE) once, then renders the app. */}
-    <AuthProvider>
-      <App />
-    </AuthProvider>
+    <App />
   </ErrorBoundary>,
 );
