@@ -26,9 +26,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 class FreshStartTest {
 
+    static final String URL = PostgresSupport.freshDatabase("platform_fresh_start");
+
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", PostgresSupport::jdbcUrl);
+        registry.add("spring.datasource.url", () -> URL);
         registry.add("spring.datasource.username", () -> PostgresSupport.APP_USER);
         registry.add("spring.datasource.password", () -> PostgresSupport.APP_PASSWORD);
     }
@@ -47,7 +49,7 @@ class FreshStartTest {
 
     @Test
     void freshDatabaseHasNoBusinessData() throws Exception {
-        try (Connection connection = PostgresSupport.superuser(); Statement statement = connection.createStatement()) {
+        try (Connection connection = PostgresSupport.superuser(URL); Statement statement = connection.createStatement()) {
             for (String table : List.of("organization", "site", "membership", "membership_site",
                     "email_verification", "signup_session", "email_outbox", "audit_log")) {
                 try (ResultSet rows = statement.executeQuery("SELECT count(*) FROM " + table)) {
@@ -60,7 +62,7 @@ class FreshStartTest {
 
     @Test
     void referencePlansAreThere() throws Exception {
-        try (Connection connection = PostgresSupport.superuser(); Statement statement = connection.createStatement();
+        try (Connection connection = PostgresSupport.superuser(URL); Statement statement = connection.createStatement();
              ResultSet rows = statement.executeQuery("SELECT code, max_sites, max_staff FROM plan ORDER BY rank")) {
             StringBuilder plans = new StringBuilder();
             while (rows.next()) {

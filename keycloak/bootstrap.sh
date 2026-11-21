@@ -38,6 +38,10 @@ STAFF_ADMIN_CLIENT_SECRET="${STAFF_ADMIN_CLIENT_SECRET:-}"
 # uid each service runs as (backend/*/Dockerfile): the only reader of its own secret file
 SECRET_OWNER_UID="${SECRET_OWNER_UID:-10001}"
 STAFF_ADMIN_OWNER_UID="${STAFF_ADMIN_OWNER_UID:-10002}"
+# platform-service: creates and manages user accounts (signup, staff); its own client and volume
+PLATFORM_CLIENT_ID="${PLATFORM_CLIENT_ID:-tiko-platform}"
+PLATFORM_OUT_DIR="${PLATFORM_OUT_DIR:-/platform-bootstrap}"
+PLATFORM_OWNER_UID="${PLATFORM_OWNER_UID:-10002}"
 
 KCADM=/opt/keycloak/bin/kcadm.sh
 KC_CONFIG=/tmp/kcadm.config
@@ -299,6 +303,26 @@ kc add-roles -r "$REALM" --uusername "service-account-$STAFF_ADMIN_CLIENT_ID" \
   --cclientid realm-management --rolename view-realm
 log "staff-admin service account restricted to view-realm + view-users + manage-users"
 
+cat > "$TMP/platform.json" <<EOF
+{
+  "clientId": "$PLATFORM_CLIENT_ID",
+  "name": "Tiko platform (accounts)",
+  "enabled": true,
+  "protocol": "openid-connect",
+  "publicClient": false,
+  "clientAuthenticatorType": "client-secret",
+  "standardFlowEnabled": false,
+  "implicitFlowEnabled": false,
+  "directAccessGrantsEnabled": false,
+  "serviceAccountsEnabled": true
+}
+EOF
+ensure_client "$PLATFORM_CLIENT_ID" "$TMP/platform.json"
+# accounts only: create, update, verify, enable/disable users. No realm, client, role or group admin.
+kc add-roles -r "$REALM" --uusername "service-account-$PLATFORM_CLIENT_ID"   --cclientid realm-management --rolename view-users
+kc add-roles -r "$REALM" --uusername "service-account-$PLATFORM_CLIENT_ID"   --cclientid realm-management --rolename manage-users
+log "platform client ensured, service account restricted to view-users + manage-users"
+
 ensure_audience_mapper frontend
 ensure_audience_mapper "$BACKEND_CLIENT_ID"
 log "audience mappers ensured"
@@ -367,4 +391,18 @@ mv "$STAFF_ADMIN_OUT_DIR/staff-admin.properties.tmp" "$STAFF_ADMIN_OUT_DIR/staff
 chown "$STAFF_ADMIN_OWNER_UID:$STAFF_ADMIN_OWNER_UID" "$STAFF_ADMIN_OUT_DIR/staff-admin.properties" 2>/dev/null || true
 chmod 400 "$STAFF_ADMIN_OUT_DIR/staff-admin.properties"
 log "secret of $STAFF_ADMIN_CLIENT_ID written to $STAFF_ADMIN_OUT_DIR/staff-admin.properties"
+PLATFORM_UUID=$(client_uuid "$PLATFORM_CLIENT_ID")
+PLATFORM_SECRET=$(kc get "clients/$PLATFORM_UUID/client-secret" -r "$REALM"   | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([^"]*\)".*//p')
+[ -n "$PLATFORM_SECRET" ] || { log "could not read the $PLATFORM_CLIENT_ID secret"; exit 1; }
+mkdir -p "$PLATFORM_OUT_DIR"
+cat > "$PLATFORM_OUT_DIR/platform.properties.tmp" <<EOF
+# written by keycloak/bootstrap.sh - do not edit, re-run keycloak-init instead
+platform.keycloak.client-id=$PLATFORM_CLIENT_ID
+platform.keycloak.client-secret=$PLATFORM_SECRET
+EOF
+mv "$PLATFORM_OUT_DIR/platform.properties.tmp" "$PLATFORM_OUT_DIR/platform.properties"
+# readable by the platform-service uid only; its volume is not mounted by any other service
+chown "$PLATFORM_OWNER_UID:$PLATFORM_OWNER_UID" "$PLATFORM_OUT_DIR/platform.properties" 2>/dev/null || true
+chmod 400 "$PLATFORM_OUT_DIR/platform.properties"
+log "secret of $PLATFORM_CLIENT_ID written to $PLATFORM_OUT_DIR/platform.properties"
 log "done"

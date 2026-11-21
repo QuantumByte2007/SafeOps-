@@ -38,6 +38,22 @@ public final class PostgresSupport {
         return "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + DATABASE;
     }
 
+    /** A second, empty database owned by the service role (for tests that need a truly fresh start). */
+    public static synchronized String freshDatabase(String name) {
+        try (Connection connection = DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE DATABASE " + name + " OWNER " + APP_USER);
+        } catch (SQLException e) {
+            throw new IllegalStateException("could not create database " + name, e);
+        }
+        return "jdbc:postgresql://" + POSTGRES.getHost() + ":" + POSTGRES.getMappedPort(5432) + "/" + name;
+    }
+
+    /** Superuser connection to any database of the test server. */
+    public static Connection superuser(String jdbcUrl) throws SQLException {
+        return DriverManager.getConnection(jdbcUrl, POSTGRES.getUsername(), POSTGRES.getPassword());
+    }
+
     /** A superuser connection to the service database: sees every row, whatever the policies. */
     public static Connection superuser() throws SQLException {
         return DriverManager.getConnection(jdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());

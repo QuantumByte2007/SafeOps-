@@ -56,6 +56,7 @@ services:
       - ./keycloak/bootstrap.sh:/bootstrap.sh:ro
       - gateway-secrets:/bootstrap
       - staff-admin-secrets:/staff-admin-bootstrap
+      - platform-secrets:/platform-bootstrap
     tmpfs:
       - /tmp
     read_only: true
@@ -116,6 +117,11 @@ services:
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${PLATFORM_DB_NAME}"
       SPRING_DATASOURCE_USERNAME: ${PLATFORM_DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${PLATFORM_DB_PASSWORD}
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      PLATFORM_PUBLIC_URL: http://localhost:${FRONTEND_DEV_PORT}
+      SPRING_CONFIG_IMPORT: optional:file:/bootstrap/platform.properties
+    volumes:
+      - platform-secrets:/bootstrap:ro
     # internal only: no published port, reachable through the gateway
     tmpfs:
       - /tmp
@@ -130,6 +136,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      keycloak-init:
+        condition: service_completed_successfully
 
   queue-service:
     build: ./backend/queue-service
@@ -290,6 +298,7 @@ volumes:
   postgres-data:
   gateway-secrets:
   staff-admin-secrets:
+  platform-secrets:
 
 networks:
   edge:
