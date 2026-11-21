@@ -77,12 +77,20 @@ check "signup answers PENDING_PAYMENT" PENDING_PAYMENT "$(json "$created" status
 emails="$(curl -s "$GATEWAY/api/platform/signup/$signup_id/emails" -H "X-Signup-Token: $signup_token")"
 verification="$(echo "$emails" | grep -oE 'token=[A-Za-z0-9_-]+' | head -n1 | cut -d= -f2)"
 check "the (simulated) e-mail holds a verification link" yes "$([ -n "$verification" ] && echo yes || echo no)"
-check "the signup cannot pay before the e-mail is verified" 409 "$(http_code -X POST "$GATEWAY/api/platform/signup/$signup_id/simulated-payment" -H "X-Signup-Token: $signup_token")"
+check "the signup cannot pay before the e-mail is verified" 409 "$(http_code -X POST "$GATEWAY/api/platform/signup/$signup_id/checkout" -H "X-Signup-Token: $signup_token")"
 check "the verification link works once" 200 "$(http_code -X POST "$GATEWAY/api/platform/signup/verify" -H 'Content-Type: application/json' -d "{\"token\":\"$verification\"}")"
 check "and not twice" 400 "$(http_code -X POST "$GATEWAY/api/platform/signup/verify" -H 'Content-Type: application/json' -d "{\"token\":\"$verification\"}")"
 check "another signup token opens nothing" 404 "$(http_code "$GATEWAY/api/platform/signup/$signup_id" -H 'X-Signup-Token: wrong')"
-paid="$(curl -s -X POST "$GATEWAY/api/platform/signup/$signup_id/simulated-payment" -H "X-Signup-Token: $signup_token")"
-check "the (simulated) payment activates the organization" ACTIVE "$(json "$paid" status)"
+checkout="$(curl -s -X POST "$GATEWAY/api/platform/signup/$signup_id/checkout" -H "X-Signup-Token: $signup_token")"
+session="$(echo "$checkout" | grep -oE 'session=fake_cs_[A-Za-z0-9_-]+' | cut -d= -f2)"
+if [ -n "$session" ]; then
+  check "the provider's webhook refuses an unsigned event" 400 "$(http_code -X POST "$GATEWAY/api/platform/webhooks/fake" -H 'Content-Type: application/json' -d '{"id":"evt_forged","type":"checkout.session.completed","created":1}')"
+  check "the fake provider's page confirms the payment" APPLIED "$(json "$(curl -s -X POST "$GATEWAY/api/platform/payments/fake/complete" -H 'Content-Type: application/json' -d "{\"session\":\"$session\"}")" outcome)"
+  status_now="$(json "$(curl -s "$GATEWAY/api/platform/signup/$signup_id" -H "X-Signup-Token: $signup_token")" status)"
+  check "the signed payment event activates the organization" ACTIVE "$status_now"
+else
+  echo "  SKIP  payment: the stack runs Stripe TEST mode (pay on Stripe's page, see README)"
+fi
 if [ "$FRESH" = 1 ]; then
   check "exactly one organization now" 1 "$(super "$(value PLATFORM_DB_NAME platform)" 'SELECT count(*) FROM organization')"
   check "exactly one Keycloak account now" 1 "$(kc_users)"

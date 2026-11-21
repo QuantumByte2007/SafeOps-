@@ -18,6 +18,7 @@ import org.springframework.web.context.WebApplicationContext;
 public abstract class PlatformIntegrationTest {
 
     public static final String KEY = "platform-service-test-key-0123456789abcdef";
+    public static final String FAKE_SECRET = "fake-webhook-secret-for-tests-0123456789abcdef";
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
@@ -26,6 +27,8 @@ public abstract class PlatformIntegrationTest {
         registry.add("spring.datasource.password", () -> PostgresSupport.APP_PASSWORD);
         registry.add("platform.public-url", () -> "http://app.test");
         registry.add("tiko.context.key", () -> KEY);
+        registry.add("platform.payments.provider", () -> "fake");
+        registry.add("platform.payments.fake-webhook-secret", () -> FAKE_SECRET);
     }
 
     @Autowired

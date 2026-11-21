@@ -29,6 +29,8 @@ class GatewayRoutesTest {
             "/api/platform/me",
             "/api/platform/sites",
             "/api/platform/staff",
+            "/api/platform/webhooks/stripe",
+            "/api/platform/payments/fake/complete",
             "/api/queues",
             "/api/queues/1",
             "/api/queues/1/counter",
@@ -78,6 +80,24 @@ class GatewayRoutesTest {
             assertTrue(predicate.startsWith("Path="), "route " + id + " must be path-routed");
             patternsByRoute.put(id, List.of(predicate.substring("Path=".length()).split(",")));
         }
+    }
+
+    /**
+     * Public without a token: plans, signup, and the payment provider's events (the platform checks
+     * the provider's signature on the raw body). Nothing else of the platform is public.
+     */
+    @Test
+    void onlyThePlannedPlatformPathsArePublic() throws IOException {
+        Properties properties = new Properties();
+        try (InputStream in = GatewayRoutesTest.class.getResourceAsStream("/application.properties")) {
+            properties.load(in);
+        }
+        List<String> publicPaths = new ArrayList<>();
+        for (int i = 0; properties.getProperty("provider.jwt.public-paths[" + i + "]") != null; i++) {
+            publicPaths.add(properties.getProperty("provider.jwt.public-paths[" + i + "]"));
+        }
+        assertEquals(List.of("/actuator/**", "/auth/keys", "/api/platform/plans", "/api/platform/signup", "/api/platform/signup/**",
+                "/api/platform/webhooks/**", "/api/platform/payments/fake/**"), publicPaths);
     }
 
     @Test

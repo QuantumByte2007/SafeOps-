@@ -59,17 +59,32 @@ class OrganizationTest extends PlatformIntegrationTest {
         return "{\"name\":\"" + name + "\",\"city\":\"Casablanca\",\"address\":\"12 bd Zerktouni\",\"opensAt\":\"08:30\",\"closesAt\":\"17:00\"}";
     }
 
+    /** Opens the checkout of an unfinished signup, then "pays" on the fake provider's page. */
+    String checkout(Signed s) throws Exception {
+        String redirect = JsonPath.read(mvc.perform(post("/api/platform/signup/" + s.signupId() + "/checkout").header("X-Signup-Token", s.token()))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.redirectUrl");
+        assertThat(redirect).startsWith("http://app.test/billing/checkout/fake?session=fake_cs_");
+        return redirect.replaceAll(".*[?&]session=([^&]+).*", "$1");
+    }
+
     @Test
     void paymentNeedsAVerifiedEmailThenActivatesTheOrganization() throws Exception {
         Signed s = signup("pay@example.com", "PRO");
-        mvc.perform(post("/api/platform/signup/" + s.signupId() + "/simulated-payment").header("X-Signup-Token", s.token()))
+        mvc.perform(post("/api/platform/signup/" + s.signupId() + "/checkout").header("X-Signup-Token", s.token()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("EMAIL_NOT_VERIFIED"));
         verifyEmail(s);
-        mvc.perform(post("/api/platform/signup/" + s.signupId() + "/simulated-payment").header("X-Signup-Token", s.token()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("ACTIVE"));
+        String session = checkout(s);
+        // coming back from the payment page changes nothing: only the signed event does
+        mvc.perform(get("/api/platform/signup/" + s.signupId()).header("X-Signup-Token", s.token()))
+                .andExpect(jsonPath("$.status").value("PENDING_PAYMENT"));
+        mvc.perform(post("/api/platform/payments/fake/complete").contentType(MediaType.APPLICATION_JSON).content("{\"session\":\"" + session + "\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.outcome").value("APPLIED"));
+        mvc.perform(get("/api/platform/signup/" + s.signupId()).header("X-Signup-Token", s.token()))
+                .andExpect(jsonPath("$.status").value("ACTIVE"));
         assertThat(SignupTest.count("SELECT count(*) FROM organization WHERE id = ? AND status = 'ACTIVE' AND due_date = DATE '2026-12-01'", s.organizationId())).isEqualTo(1);
-        assertThat(SignupTest.count("SELECT count(*) FROM audit_log WHERE organization_id = ? AND code IN ('PAYMENT_RECEIVED', 'ORG_ACTIVATED')", s.organizationId())).isEqualTo(2);
-        mvc.perform(post("/api/platform/signup/" + s.signupId() + "/simulated-payment").header("X-Signup-Token", s.token()))
+        assertThat(SignupTest.count("SELECT count(*) FROM invoice WHERE organization_id = ? AND kind = 'FIRST_MONTH' AND status = 'PAID'", s.organizationId())).isEqualTo(1);
+        assertThat(SignupTest.count("SELECT count(*) FROM audit_log WHERE organization_id = ? AND code IN ('PAYMENT_RECEIVED', 'STATUS_CHANGED')", s.organizationId())).isEqualTo(2);
+        mvc.perform(post("/api/platform/signup/" + s.signupId() + "/checkout").header("X-Signup-Token", s.token()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("NOT_PENDING_PAYMENT"));
     }
 

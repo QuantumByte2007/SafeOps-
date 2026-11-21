@@ -1,5 +1,11 @@
 package ma.ensa.platformservice.signup;
 
+import ma.ensa.platformservice.billing.BillingCalendar;
+import ma.ensa.platformservice.billing.Invoices;
+import ma.ensa.platformservice.billing.Invoices.Invoice;
+import ma.ensa.platformservice.billing.Payments;
+import ma.ensa.platformservice.billing.Platform;
+import ma.ensa.platformservice.billing.provider.PaymentProvider;
 import ma.ensa.platformservice.config.PlatformProperties;
 import ma.ensa.platformservice.email.EmailSender;
 import ma.ensa.platformservice.identity.IdentityProvider;
@@ -44,9 +50,13 @@ public class SignupService {
     private final PlatformProperties properties;
     private final Clock clock;
     private final TenantDatabase tenants;
+    private final Invoices invoices;
+    private final Payments payments;
+    private final PaymentProvider provider;
 
     public SignupService(JdbcClient jdbc, TransactionTemplate tx, IdentityProvider identity, EmailSender email,
-                         PlatformProperties properties, Clock clock, TenantDatabase tenants) {
+                         PlatformProperties properties, Clock clock, TenantDatabase tenants, Invoices invoices, Payments payments,
+                         PaymentProvider provider) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.identity = identity;
@@ -54,15 +64,15 @@ public class SignupService {
         this.properties = properties;
         this.clock = clock;
         this.tenants = tenants;
+        this.invoices = invoices;
+        this.payments = payments;
+        this.provider = provider;
     }
 
     /** The platform acting inside one organization (row-level security lets it see that organization only). */
     static TenantContext inside(UUID organizationId) {
         return new TenantContext("platform", "", organizationId.toString(), "", TenantContext.ORG_ADMIN, List.of(), false);
     }
-
-    /** The platform itself: the only context in which status, plan and due date may change. */
-    public static final TenantContext PLATFORM = new TenantContext("platform", "", "", "", "PLATFORM", List.of(), false);
 
     /** No organization yet: only the row matching the secret being redeemed is visible. */
     static final TenantContext REDEEMING = new TenantContext("platform", "", "", "", "", List.of(), false);
@@ -98,6 +108,12 @@ public class SignupService {
         jdbc.sql("INSERT INTO signup_session (id, organization_id, token_hash, expires_at) VALUES (?, ?, ?, ?)")
                 .params(signupId, organizationId, Tokens.hash(signupToken), now.plus(SESSION_LIFETIME)).update();
         audit(organizationId, "Plateforme", "ORG_CREATED", "Inscription en ligne, en attente de paiement");
+        // billing rows are written by the platform only
+        tenants.as(Platform.CONTEXT, "", () -> {
+            jdbc.sql("INSERT INTO subscription (organization_id, provider, created_at) VALUES (?, ?, ?)")
+                    .params(organizationId, provider.code(), now).update();
+            return invoices.firstMonth(organizationId, request.plan(), LocalDate.now(clock));
+        });
 
         String link = properties.publicUrl() + "/signup/verify?token=" + verificationToken;
         email.send(organizationId, address, "Confirmez votre adresse e-mail",
@@ -138,46 +154,43 @@ public class SignupService {
                         JOIN membership m ON m.organization_id = o.id AND m.role = 'ORG_ADMIN'
                         WHERE o.id = ? ORDER BY m.created_at LIMIT 1""")
                 .param(organizationId).query().listOfRows().stream().findFirst().orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND")));
+        Invoice first = tenants.as(Platform.CONTEXT, "", () -> jdbc.sql(
+                        "SELECT * FROM invoice WHERE organization_id = ? AND kind = 'FIRST_MONTH'")
+                .param(organizationId).query(Invoices::invoiceRow).single());
         return new SignupStatus(organizationId, (String) row.get("name"), (String) row.get("type"), (String) row.get("plan_code"),
                 (String) row.get("status"), (String) row.get("email"), (Boolean) row.get("email_verified"),
-                checkout((String) row.get("plan_code"), (Integer) row.get("monthly_price_minor")));
+                checkout(first, invoices.monthlyPrice((String) row.get("plan_code"))));
     }
 
-    /** First month pro rata from today (Africa/Casablanca) to the end of the month, then every 1st. */
-    Checkout checkout(String plan, Integer monthlyPriceMinor) {
-        LocalDate today = LocalDate.now(clock);
-        int daysInMonth = today.lengthOfMonth();
-        return new Checkout(plan, monthlyPriceMinor, today, today.with(TemporalAdjusters.lastDayOfMonth()),
-                daysInMonth - today.getDayOfMonth() + 1, daysInMonth, today.with(TemporalAdjusters.firstDayOfNextMonth()));
+    /** First month pro rata from the signup day (Africa/Casablanca) to the end of the month, then every 1st. */
+    static Checkout checkout(Invoice first, Integer monthlyPriceMinor) {
+        LocalDate start = first.periodStart();
+        return new Checkout(first.plan(), monthlyPriceMinor, first.amountMinor(), start, first.periodEnd(),
+                BillingCalendar.remainingDays(start), start.lengthOfMonth(), BillingCalendar.firstOfNextMonth(start));
     }
 
     /**
-     * SIMULATED payment only (404 otherwise): stands in for the payment provider's confirmation.
-     * The e-mail must be verified first. PENDING_PAYMENT becomes ACTIVE; the next due date is the
-     * 1st of next month (Africa/Casablanca), the first month being paid pro rata.
+     * Opens the payment provider's checkout for the first month (Stripe TEST mode, or the fake
+     * provider's simulated page). The organization becomes ACTIVE only when the provider's signed
+     * event arrives, never because the browser came back from the payment page.
      */
-    public SignupStatus simulatedPayment(UUID signupId, String signupToken) {
-        if (!"auto".equals(properties.payments().provider()) && !"fake".equals(properties.payments().provider())) {
-            throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
-        }
+    public Payments.Started startCheckout(UUID signupId, String signupToken) {
         UUID organizationId = organizationOf(signupId, signupToken);
-        // the status is changed in the PLATFORM context only (the database refuses it otherwise)
-        tx.executeWithoutResult(s -> tenants.as(PLATFORM, "", () -> {
-            boolean verified = jdbc.sql("SELECT bool_or(email_verified) FROM membership WHERE role = 'ORG_ADMIN' AND organization_id = ?").param(organizationId)
-                    .query(Boolean.class).optional().orElse(false);
-            if (!verified) {
-                throw new ApiException(HttpStatus.CONFLICT, "EMAIL_NOT_VERIFIED");
-            }
-            int changed = jdbc.sql("UPDATE organization SET status = 'ACTIVE', due_date = ? WHERE id = ? AND status = 'PENDING_PAYMENT'")
-                    .params(LocalDate.now(clock).with(TemporalAdjusters.firstDayOfNextMonth()), organizationId).update();
-            if (changed == 0) {
-                throw new ApiException(HttpStatus.CONFLICT, "NOT_PENDING_PAYMENT");
-            }
-            audit(organizationId, "Plateforme", "PAYMENT_RECEIVED", "Paiement simulé (aucun prestataire connecté)");
-            audit(organizationId, "Plateforme", "ORG_ACTIVATED", "");
-            return null;
-        }));
-        return status(signupId, signupToken);
+        record State(String status, String plan, boolean verified) {
+        }
+        State state = tenants.as(inside(organizationId), "", () -> jdbc.sql("""
+                        SELECT o.status, o.plan_code, bool_or(m.email_verified) AS verified FROM organization o
+                        JOIN membership m ON m.organization_id = o.id AND m.role = 'ORG_ADMIN'
+                        WHERE o.id = ? GROUP BY o.status, o.plan_code""")
+                .param(organizationId).query((rs, i) -> new State(rs.getString(1), rs.getString(2), rs.getBoolean(3))).single());
+        if (!state.verified()) {
+            throw new ApiException(HttpStatus.CONFLICT, "EMAIL_NOT_VERIFIED");
+        }
+        if (!"PENDING_PAYMENT".equals(state.status())) {
+            throw new ApiException(HttpStatus.CONFLICT, "NOT_PENDING_PAYMENT");
+        }
+        return payments.startCheckout(organizationId, "Tiko " + state.plan() + " - premier mois",
+                properties.publicUrl() + "/signup/activating", properties.publicUrl() + "/signup/payment");
     }
 
     /** SIMULATED e-mail only: the unfinished signup may read the messages it was sent. */

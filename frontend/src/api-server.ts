@@ -210,12 +210,23 @@ export async function checkout(): Promise<Checkout> {
   return { plan: c.plan, monthlyPrice: dirhams(c.monthlyPriceMinor), periodStart: c.periodStart, periodEnd: c.periodEnd, days: c.days, daysInMonth: c.daysInMonth, nextFullPayment: c.nextFullPayment };
 }
 
-/** SIMULATED payment: no payment provider is connected yet (step 2B). */
+/**
+ * Opens the payment provider's checkout (Stripe TEST mode, or the fake provider's SIMULATED page)
+ * and sends the browser there. The organization becomes ACTIVE only when the provider's signed
+ * event reaches the platform, never because the browser comes back.
+ */
 export async function pay() {
   const s = stored();
   if (!s.signupId) throw new ApiError(404, 'NOT_FOUND');
-  await http('POST', `/api/platform/signup/${encodeURIComponent(s.signupId)}/simulated-payment`, undefined, { auth: false, headers: signupHeaders(s) });
+  const { redirectUrl } = await http<{ redirectUrl: string }>('POST', `/api/platform/signup/${encodeURIComponent(s.signupId)}/checkout`, undefined,
+    { auth: false, headers: signupHeaders(s) });
+  window.location.assign(redirectUrl);
 }
+
+/** The fake provider's page: "pay" the session (the platform signs and processes the event). */
+export const completeFakePayment = async (session: string) => {
+  await http('POST', '/api/platform/payments/fake/complete', { session }, { auth: false });
+};
 
 /** After the first sign-in: the first site, its first queue, and optionally a colleague. */
 export async function onboarding(input: OnboardingInput): Promise<{ invited: { email: string; temporaryPassword: string } | null }> {

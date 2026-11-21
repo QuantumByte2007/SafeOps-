@@ -137,7 +137,8 @@ class PaymentProviderTest {
         FakePaymentProvider fake = new FakePaymentProvider(SECRET, "http://app.test", CLOCK);
         var checkout = fake.startCheckout(request(null));
         assertThat(checkout.providerRef()).startsWith("fake_cs_").hasSizeGreaterThan(40);
-        assertThat(checkout.redirectUrl()).isEqualTo("http://app.test/billing/checkout/fake?session=" + checkout.providerRef());
+        assertThat(checkout.redirectUrl()).isEqualTo("http://app.test/billing/checkout/fake?session=" + checkout.providerRef()
+                + "&next=http%3A%2F%2Fapp.test%2Fbilling%2Freturn&back=http%3A%2F%2Fapp.test%2Fapp%2Fplan");
 
         UUID payment = UUID.randomUUID();
         var event = fake.completedEvent(checkout.providerRef(), payment);

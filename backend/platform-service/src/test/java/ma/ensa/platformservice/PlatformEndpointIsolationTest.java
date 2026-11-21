@@ -50,7 +50,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
  */
 class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
 
-    static final Set<String> PUBLIC = Set.of("GET /api/platform/plans", "POST /api/platform/signup", "POST /api/platform/signup/verify");
+    /**
+     * Public: reference data, a new signup, the e-mail token, and the payment provider's events
+     * (protected by the provider's signature, see WebhookTest) and the fake provider's page
+     * (protected by its unguessable session reference).
+     */
+    static final Set<String> PUBLIC = Set.of("GET /api/platform/plans", "POST /api/platform/signup", "POST /api/platform/signup/verify",
+            "POST /api/platform/webhooks/{provider}", "POST /api/platform/payments/fake/complete");
     static final Set<String> SERVICE = Set.of("GET /internal/context");
 
     /** One organization: two sites, an admin, a manager and an agent of site 1, an agent of site 2, a signup session. */
@@ -100,7 +106,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
     static final Map<String, Function<Org, MockHttpServletRequestBuilder>> SIGNUP_CASES = Map.of(
             "GET /api/platform/signup/{signupId}", o -> get("/api/platform/signup/" + o.signup()),
             "GET /api/platform/signup/{signupId}/emails", o -> get("/api/platform/signup/" + o.signup() + "/emails"),
-            "POST /api/platform/signup/{signupId}/simulated-payment", o -> post("/api/platform/signup/" + o.signup() + "/simulated-payment"));
+            "POST /api/platform/signup/{signupId}/checkout", o -> post("/api/platform/signup/" + o.signup() + "/checkout"));
 
     @Autowired
     @Qualifier("requestMappingHandlerMapping")
@@ -172,7 +178,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
         for (String endpoint : SIGNUP_CASES.keySet()) {
             resetData();
             MvcResult result = mvc.perform(SIGNUP_CASES.get(endpoint).apply(A).header("X-Signup-Token", A.token())).andReturn();
-            if (endpoint.endsWith("simulated-payment")) {
+            if (endpoint.endsWith("/checkout")) {
                 // reached the signup and refused by the business rule: the organization is already active
                 assertThat(result.getResponse().getContentAsString()).as(endpoint).contains("NOT_PENDING_PAYMENT");
             } else {
@@ -298,7 +304,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
                 if (old == null) {
                     continue;
                 }
-                for (String table : List.of("audit_log", "email_outbox", "signup_session", "email_verification", "membership_site", "membership", "site")) {
+                for (String table : List.of("payment_invoice", "payment", "invoice", "subscription", "status_history", "notification_log", "audit_log", "email_outbox", "signup_session", "email_verification", "membership_site", "membership", "site")) {
                     s.execute("DELETE FROM " + table + " WHERE organization_id = '" + old.id() + "'");
                 }
                 s.execute("DELETE FROM organization WHERE id = '" + old.id() + "'");
@@ -325,6 +331,10 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
                         s.execute("INSERT INTO membership_site (membership_id, site_id, organization_id) VALUES ('%s', '%s', '%s')".formatted(m[0], site, o.id()));
                     }
                 }
+                s.execute("INSERT INTO subscription (organization_id, provider, created_at) VALUES ('%s', 'FAKE', TIMESTAMPTZ '2026-11-01 09:00:00+00')".formatted(o.id()));
+                s.execute(("INSERT INTO invoice (id, organization_id, number, kind, plan_code, period_start, period_end, due_date, status, issued_at, paid_at)"
+                        + " VALUES ('%s', '%s', '%s', 'FIRST_MONTH', 'MULTI_SITES', DATE '2026-11-01', DATE '2026-11-30', DATE '2026-11-01', 'PAID',"
+                        + " TIMESTAMPTZ '2026-11-01 09:00:00+00', TIMESTAMPTZ '2026-11-01 09:00:00+00')").formatted(UUID.randomUUID(), o.id(), "T-" + UUID.randomUUID().toString().substring(0, 12)));
                 s.execute(("INSERT INTO signup_session (id, organization_id, token_hash, expires_at)"
                         + " VALUES ('%s', '%s', '%s', TIMESTAMPTZ '2026-12-31 00:00:00+00')").formatted(o.signup(), o.id(), Tokens.hash(o.token())));
             }

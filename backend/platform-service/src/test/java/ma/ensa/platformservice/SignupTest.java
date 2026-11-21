@@ -19,11 +19,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Step 2A.2: signup creates an organization (PENDING_PAYMENT) and its first ORG_ADMIN; e-mail verification. */
-class SignupTest extends PlatformIntegrationTest {
+public class SignupTest extends PlatformIntegrationTest {
 
     static final String PASSWORD = "a-secret-Passw0rd";
 
-    static String body(String email) {
+    public static String body(String email) {
         return """
                 {"organizationName":"Clinique Test","type":"clinic","plan":"PRO",
                  "adminName":"Admin Test","email":"%s","password":"%s"}""".formatted(email, PASSWORD);
@@ -38,7 +38,19 @@ class SignupTest extends PlatformIntegrationTest {
         return JsonPath.read(result.getResponse().getContentAsString(), path).toString();
     }
 
-    static long count(String sql, Object... params) throws Exception {
+    /** The first column of the first row, read as superuser. */
+    public static Object single(String sql, Object... params) throws Exception {
+        try (Connection c = PostgresSupport.superuser(); PreparedStatement s = c.prepareStatement(sql)) {
+            for (int i = 0; i < params.length; i++) {
+                s.setObject(i + 1, params[i]);
+            }
+            try (ResultSet rs = s.executeQuery()) {
+                return rs.next() ? rs.getObject(1) : null;
+            }
+        }
+    }
+
+    public static long count(String sql, Object... params) throws Exception {
         try (Connection c = PostgresSupport.superuser(); PreparedStatement s = c.prepareStatement(sql)) {
             for (int i = 0; i < params.length; i++) {
                 s.setObject(i + 1, params[i]);

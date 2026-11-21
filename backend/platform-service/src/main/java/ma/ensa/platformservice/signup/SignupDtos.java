@@ -35,7 +35,8 @@ public final class SignupDtos {
     public record VerifyRequest(@NotBlank @Size(max = 100) String token) {
     }
 
-    public record Checkout(String plan, Integer monthlyPriceMinor, LocalDate periodStart, LocalDate periodEnd,
+    /** amountMinor: the first month pro rata, in centimes (null while the plan price is not decided). */
+    public record Checkout(String plan, Integer monthlyPriceMinor, Integer amountMinor, LocalDate periodStart, LocalDate periodEnd,
                            int days, int daysInMonth, LocalDate nextFullPayment) {
     }
 

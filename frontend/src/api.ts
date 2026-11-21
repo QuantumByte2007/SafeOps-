@@ -283,6 +283,7 @@ export const api = {
   signupVerify: server.signupVerify,
   checkout: server.checkout,
   pay: server.pay,
+  completeFakePayment: server.completeFakePayment,
   onboarding: server.onboarding,
 
   // platform console - PROTOTYPE store (step 2B)

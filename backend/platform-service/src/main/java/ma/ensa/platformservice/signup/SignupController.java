@@ -69,10 +69,10 @@ public class SignupController {
         return signups.status(signupId, token);
     }
 
-    /** SIMULATED payment only (404 otherwise). */
-    @PostMapping("/signup/{signupId}/simulated-payment")
-    public SignupStatus simulatedPayment(@PathVariable UUID signupId, @RequestHeader(SIGNUP_TOKEN) String token) {
-        return signups.simulatedPayment(signupId, token);
+    /** Opens the payment provider's checkout for the first month; answers where to send the browser. */
+    @PostMapping("/signup/{signupId}/checkout")
+    public Map<String, String> checkout(@PathVariable UUID signupId, @RequestHeader(SIGNUP_TOKEN) String token) {
+        return Map.of("redirectUrl", signups.startCheckout(signupId, token).redirectUrl());
     }
 
     /** SIMULATED e-mail only (404 otherwise). */

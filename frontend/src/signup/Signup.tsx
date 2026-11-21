@@ -11,6 +11,7 @@ import { Link, useLocation, useSearch } from 'wouter';
 import { ArrowLeft, ArrowRight, Building2, Check, Inbox, Landmark, LoaderCircle, Lock, LogIn, MailCheck, Stethoscope, type LucideIcon } from 'lucide-react';
 import { ORG_TYPES, PLAN_CODES, api, type OrgType, type PlanCode, type SignupDraft } from '../api';
 import { accessToken, login } from '../auth';
+import { serverChanged } from '../http';
 import { VocabularyProvider, formatDay, translate, useT, type TKey } from '../i18n';
 import { PlanCard } from '../landing/Landing';
 import { useApi } from '../shared/use-api';
@@ -229,12 +230,12 @@ function VerifyLink({ token }: { token: string }) {
 
 function PaymentStep() {
   const t = useT();
-  const [, navigate] = useLocation();
   const checkout = useApi(() => api.checkout(), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const c = checkout.data;
-  const pay = () => { setBusy(true); setError(null); api.pay().then(() => navigate('/signup/activating')).catch(e => { setError(e); setBusy(false); }); };
+  // the browser leaves for the provider's page; it comes back to /signup/activating
+  const pay = () => { setBusy(true); setError(null); api.pay().catch(e => { setError(e); setBusy(false); }); };
   if (!c) return <ErrorNote error={checkout.error} />;
   return (
     <>
@@ -250,7 +251,7 @@ function PaymentStep() {
           <p className="muted small-print">{t('signup.payment.rule')}</p>
         </section>
         <section className="stripe-box" aria-label={t('signup.payment.box')} data-testid="simulated-payment">
-          <div className="stripe-top"><span className="stripe-word">{t('signup.payment.box')}</span><span className="stripe-test">{t('signup.simulated')}</span></div>
+          <div className="stripe-top"><span className="stripe-word">{t('signup.payment.box')}</span></div>
           <p className="stripe-note"><Lock size={13} /> {t('signup.payment.noRealCard')}</p>
           <ErrorNote error={error} />
           <button className="stripe-pay" disabled={busy} onClick={pay} data-testid="signup-pay">{busy ? t('common.wait') : t('signup.payment.pay')}</button>
@@ -265,6 +266,12 @@ function PaymentStep() {
 function ActivatingStep({ draft }: { draft: SignupDraft }) {
   const t = useT();
   const active = draft.status === 'ACTIVE';
+  // the provider's signed event may take a few seconds: ask again until it has arrived
+  useEffect(() => {
+    if (active) return;
+    const timer = setInterval(() => serverChanged(), 3000);
+    return () => clearInterval(timer);
+  }, [active]);
   return (
     <div className="soft-card signup-center" data-testid="signup-activating">
       <span className={`signup-icon ${active ? 'ok' : ''}`}>{active ? <Check size={26} /> : <LoaderCircle size={26} className="spin" />}</span>

@@ -9,6 +9,7 @@ import { BookingPage, ManageAppointmentPage, PublicQueuePage, TicketPage } from 
 import { PlatformConsole } from './platform/PlatformConsole';
 import { ScenarioSwitcher } from './shared/ScenarioSwitcher';
 import { Signup } from './signup/Signup';
+import { FakeCheckout } from './billing/FakeCheckout';
 
 /**
  * Routes by area. Customer pages are public: reached by a QR code or a link, never by an account.
@@ -39,6 +40,7 @@ export default function App() {
       <Route path="/q/:code">{params => <PublicQueuePage code={params.code} />}</Route>
       <Route path="/t/:id">{params => <TicketPage id={params.id} />}</Route>
       <Route path="/rdv/:token">{params => <ManageAppointmentPage token={params.token} />}</Route>
+      <Route path="/billing/checkout/fake" component={FakeCheckout} />
       <Route path="/platform">{() => <PlatformConsole page="organizations" />}</Route>
       <Route path="/platform/:page">{params => <PlatformConsole page={params.page} />}</Route>
       <Route><Landing /></Route>

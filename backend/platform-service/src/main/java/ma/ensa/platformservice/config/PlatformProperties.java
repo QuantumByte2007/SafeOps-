@@ -8,7 +8,7 @@ public record PlatformProperties(Keycloak keycloak, String publicUrl, Email emai
 
     public PlatformProperties {
         payments = payments == null ? new Payments("auto", null, null) : payments;
-        billing = billing == null ? new Billing(2, 2, 90) : billing;
+        billing = billing == null ? new Billing(2, 2, 90, "") : billing;
     }
 
     public record Keycloak(String baseUrl, String realm, String clientId, String clientSecret) {
@@ -38,7 +38,9 @@ public record PlatformProperties(Keycloak keycloak, String publicUrl, Email emai
      * @param warningDays e-mail this many days before the due date (D-2)
      * @param graceDays   days of PAST_DUE after the due date before the suspension (suspended on D+graceDays+1)
      * @param purgeDays   data of a cancelled organization is purged this many days after the cancellation
+     * @param provisionalPrices "ESSENTIEL:19900,PRO:49900": centimes used while the plan table has
+     *                          no price (to try Stripe TEST mode); empty by default
      */
-    public record Billing(int warningDays, int graceDays, int purgeDays) {
+    public record Billing(int warningDays, int graceDays, int purgeDays, String provisionalPrices) {
     }
 }
