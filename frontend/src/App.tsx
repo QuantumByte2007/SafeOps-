@@ -16,7 +16,7 @@ import { Signup } from './signup/Signup';
  *   /login, /app/:page                 organization space
  *   /q/:code          queue (QR)       /q/:code/rdv         book by email
  *   /t/:id            ticket           /rdv/:token          manage an appointment
- *   /platform         platform console
+ *   /platform/:page   platform console (SUPER_ADMIN, SUPPORT)
  */
 export default function App() {
   return (
@@ -32,7 +32,8 @@ export default function App() {
       <Route path="/q/:code">{params => <PublicQueuePage code={params.code} />}</Route>
       <Route path="/t/:id">{params => <TicketPage id={params.id} />}</Route>
       <Route path="/rdv/:token">{params => <ManageAppointmentPage token={params.token} />}</Route>
-      <Route path="/platform" component={PlatformConsole} />
+      <Route path="/platform">{() => <PlatformConsole page="organizations" />}</Route>
+      <Route path="/platform/:page">{params => <PlatformConsole page={params.page} />}</Route>
       <Route><Landing /></Route>
     </Switch>
     {/* PROTOTYPE only: removed with the real backend */}

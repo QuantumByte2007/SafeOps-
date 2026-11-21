@@ -10,9 +10,9 @@ import {
   ApiError,
   type Appointment, type AppointmentStatus, type AuditEntry, type Booking, type BookingInput, type Checkout,
   type Counter, type Dashboard, type ErrorCode, type ModuleCode, type OnboardingInput, type Organization,
-  type OrgStatus, type OrgType, type Plan, type PlanChange, type PlanCode, type PublicQueue, type Queue,
+  type OrgStatus, type OrgType, type Plan, type PlanChange, type PlanCode, type PlatformAuditEntry, type PlatformOrg, type PublicQueue, type Queue,
   type QueueInput, type Role, type Scenario, type Session, type SignupDraft, type Site, type SiteInput,
-  type StaffInput, type StaffMember, type Ticket, type TicketStatus,
+  type StaffInput, type StaffMember, type SuspensionReason, type Ticket, type TicketStatus,
 } from './api';
 
 // ---------------------------------------------------------------- storage
@@ -88,8 +88,13 @@ export function subscribe(listener: () => void) {
 export async function call<T>(fn: () => T): Promise<T> {
   await new Promise(resolve => setTimeout(resolve, 120));
   dirty = false;
-  const result = fn();
-  if (dirty) commit();
+  let result: T;
+  try {
+    result = fn();
+  } finally {
+    // a refusal can still write (the audit line of a refused transition): keep it
+    if (dirty) commit();
+  }
   return result === undefined ? result : JSON.parse(JSON.stringify(result)) as T;
 }
 
@@ -543,6 +548,33 @@ export function changePlan(code: PlanCode): PlanChange {
 
 // ---------------------------------------------------------------- billing (platform side)
 
+/**
+ * The only allowed status changes. Every change goes through transition(): a forbidden one is
+ * refused and written to the audit log. Only the platform (webhook, daily job, SUPER_ADMIN)
+ * calls it, never a screen of the organization space.
+ */
+const TRANSITIONS: Record<OrgStatus, OrgStatus[]> = {
+  PENDING_PAYMENT: ['ACTIVE', 'CANCELLED'],
+  ACTIVE: ['PAST_DUE', 'SUSPENDED', 'CANCELLED'],
+  PAST_DUE: ['ACTIVE', 'SUSPENDED', 'CANCELLED'],
+  SUSPENDED: ['ACTIVE', 'CANCELLED'],
+  CANCELLED: [],
+};
+
+function transition(target: Organization, to: OrgStatus, actor: string, why: string, reason: SuspensionReason | null = null): boolean {
+  const from = target.status;
+  if (!TRANSITIONS[from].includes(to)) {
+    audit(target.id, actor, 'Transition refusée', `${from} → ${to} (${why})`);
+    touch();
+    return false;
+  }
+  target.status = to;
+  target.suspensionReason = to === 'SUSPENDED' ? reason ?? 'UNPAID' : null;
+  audit(target.id, actor, 'Statut changé', `${from} → ${to}${to === 'SUSPENDED' ? ` [${target.suspensionReason}]` : ''} (${why})`);
+  touch();
+  return true;
+}
+
 type PaymentEvent = { id: string; orgId: string; createdAt: number };
 
 /** What the signed Stripe webhook will do on the server. Duplicate or stale events change nothing. */
@@ -551,20 +583,45 @@ function paymentWebhook(event: PaymentEvent) {
   if (!target) return;
   if (db.processedEvents.includes(event.id) || event.createdAt < (db.lastEventAt[target.id] ?? 0)) {
     audit(target.id, 'Plateforme', 'Événement Stripe ignoré', 'doublon ou ancien');
+    touch();
     return;
   }
   db.processedEvents.push(event.id);
   db.lastEventAt[target.id] = event.createdAt;
   if (target.status === 'SUSPENDED' && target.suspensionReason === 'MANUAL') {
+    // a manual suspension is lifted only by SUPER_ADMIN, never by a payment
     audit(target.id, 'Plateforme', 'Paiement reçu', 'suspension manuelle maintenue');
-  } else if (target.status === 'PENDING_PAYMENT' || target.status === 'PAST_DUE' || target.status === 'SUSPENDED') {
-    const before = target.status;
-    target.status = 'ACTIVE';
-    target.suspensionReason = null;
-    target.dueDate = isoDate(nextFirst(new Date()));
-    audit(target.id, 'Plateforme', 'Paiement reçu', `${before} → ACTIVE (webhook Stripe signé, test)`);
+    touch();
+    return;
   }
-  touch();
+  if (transition(target, 'ACTIVE', 'Plateforme', 'webhook Stripe signé, test')) {
+    target.dueDate = isoDate(nextFirst(new Date()));
+  }
+}
+
+/** Today's date in Africa/Casablanca (yyyy-mm-dd), whatever the browser's time zone. */
+const casablancaToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Casablanca' }).format(new Date());
+const plusDays = (isoDay: string, days: number) => {
+  const d = new Date(`${isoDay}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+};
+
+/**
+ * The daily job: PAST_DUE on the due date D, SUSPENDED (UNPAID) at D+3. Running it twice on the
+ * same day changes nothing. `today` lets the prototype pretend another date.
+ */
+function dailyJob(today: string): number {
+  let changed = 0;
+  for (const target of db.orgs) {
+    if (!target.dueDate) continue;
+    if (target.status === 'ACTIVE' && target.dueDate <= today) {
+      if (transition(target, 'PAST_DUE', 'Tâche quotidienne', `échéance du ${target.dueDate} non payée`)) changed++;
+    } else if (target.status === 'PAST_DUE' && plusDays(target.dueDate, 3) <= today) {
+      if (transition(target, 'SUSPENDED', 'Tâche quotidienne', `J+3 après le ${target.dueDate}`, 'UNPAID')) changed++;
+    }
+  }
+  return changed;
 }
 
 function schedulePayment(orgId: string) {
@@ -732,9 +789,56 @@ export function onboarding(input: OnboardingInput): { publicCode: string } {
 
 // ---------------------------------------------------------------- platform console
 
-export function organizations(): (Organization & { sites: number; staff: number })[] {
-  if (db.role !== 'SUPER_ADMIN' && db.role !== 'SUPPORT') fail(403, 'FORBIDDEN');
+/** SUPER_ADMIN and SUPPORT read every tenant; only SUPER_ADMIN changes anything. */
+function platformAccess(write: boolean) {
+  if (db.role === 'SUPER_ADMIN') return 'Super admin';
+  if (db.role === 'SUPPORT' && !write) return 'Support';
+  return fail(403, 'FORBIDDEN');
+}
+const orgById = (id: string) => db.orgs.find(o => o.id === id) ?? fail(404, 'NOT_FOUND');
+
+export function organizations(): PlatformOrg[] {
+  platformAccess(false);
   return db.orgs.map(o => ({ ...o, sites: orgSites(o.id).length, staff: db.staff.filter(s => s.orgId === o.id && s.active).length }));
+}
+
+export function platformAudit(): PlatformAuditEntry[] {
+  platformAccess(false);
+  const names = new Map(db.orgs.map(o => [o.id, o.name]));
+  return db.audit.map(({ orgId, ...a }) => ({ ...a, orgId, orgName: names.get(orgId) ?? orgId }));
+}
+
+export function platformSuspend(orgId: string): PlatformOrg[] {
+  const actor = platformAccess(true);
+  const target = orgById(orgId);
+  if (target.status === 'SUSPENDED' && target.suspensionReason === 'UNPAID') {
+    // same status, stronger reason: from now on a payment no longer lifts it
+    target.suspensionReason = 'MANUAL';
+    audit(target.id, actor, 'Motif de suspension changé', 'UNPAID → MANUAL');
+    touch();
+    return organizations();
+  }
+  if (!transition(target, 'SUSPENDED', actor, 'suspension manuelle', 'MANUAL')) fail(409, 'TRANSITION_REFUSED');
+  return organizations();
+}
+
+/** Lifts a MANUAL suspension. An UNPAID one is lifted by the payment, not by hand. */
+export function platformLift(orgId: string): PlatformOrg[] {
+  const actor = platformAccess(true);
+  const target = orgById(orgId);
+  if (target.status !== 'SUSPENDED' || target.suspensionReason !== 'MANUAL') {
+    audit(target.id, actor, 'Transition refusée', `levée demandée sur ${target.status}${target.suspensionReason ? ` [${target.suspensionReason}]` : ''}`);
+    touch();
+    fail(409, 'TRANSITION_REFUSED');
+  }
+  transition(target, 'ACTIVE', actor, 'levée de la suspension manuelle');
+  return organizations();
+}
+
+export function platformCancel(orgId: string): PlatformOrg[] {
+  const actor = platformAccess(true);
+  if (!transition(orgById(orgId), 'CANCELLED', actor, 'résiliation')) fail(409, 'TRANSITION_REFUSED');
+  return organizations();
 }
 
 // ---------------------------------------------------------------- PROTOTYPE controls
@@ -767,6 +871,14 @@ export function setScenario(patch: Partial<Scenario>): Scenario {
   else current.suspensionReason = null;
   touch();
   return scenario();
+}
+
+/** PROTOTYPE: runs the daily job as if today were another date. */
+export function runDailyJob(when: 'today' | 'dueDate' | 'dueDatePlus3'): { date: string; changed: number } {
+  const today = casablancaToday();
+  const due = isoDate(nextFirst(new Date(`${today}T12:00:00`)));
+  const date = when === 'today' ? today : when === 'dueDate' ? due : plusDays(due, 3);
+  return { date, changed: dailyJob(date) };
 }
 
 export function reset() {

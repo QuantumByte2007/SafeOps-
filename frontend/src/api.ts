@@ -126,6 +126,11 @@ export type Checkout = {
 };
 export type OnboardingInput = { siteName: string; city: string; address: string; queueName: string; prefix: string; inviteEmail: string };
 
+// ---------------------------------------------------------------- platform console
+
+export type PlatformOrg = Organization & { sites: number; staff: number };
+export type PlatformAuditEntry = AuditEntry & { orgId: string; orgName: string };
+
 // ---------------------------------------------------------------- prototype controls
 
 export type Scenario = { plan: PlanCode; status: OrgStatus; suspensionReason: SuspensionReason | null; role: Role; orgType: OrgType };
@@ -136,7 +141,7 @@ export type Scenario = { plan: PlanCode; status: OrgStatus; suspensionReason: Su
 export type ErrorCode =
   | 'MODULE_LOCKED' | 'PLAN_LIMIT' | 'ORG_SUSPENDED' | 'ORG_NOT_ACTIVE' | 'FORBIDDEN' | 'NOT_FOUND'
   | 'SERVICE_UNAVAILABLE' | 'LAST_ADMIN' | 'PLAN_CHANGE_BLOCKED' | 'APPOINTMENT_LIMIT' | 'QUEUE_CLOSED'
-  | 'SLOT_TAKEN' | 'INVALID' | 'READ_ONLY' | 'ALREADY_WAITING';
+  | 'SLOT_TAKEN' | 'INVALID' | 'READ_ONLY' | 'ALREADY_WAITING' | 'TRANSITION_REFUSED';
 
 export class ApiError extends Error {
   constructor(public status: number, public code: ErrorCode) { super(code); }
@@ -199,6 +204,10 @@ export const api = {
 
   // platform console
   organizations: () => memory.call(memory.organizations),
+  platformAudit: () => memory.call(memory.platformAudit),
+  platformSuspend: (orgId: string) => memory.call(() => memory.platformSuspend(orgId)),
+  platformLift: (orgId: string) => memory.call(() => memory.platformLift(orgId)),
+  platformCancel: (orgId: string) => memory.call(() => memory.platformCancel(orgId)),
 
   // PROTOTYPE only: the scenario switcher. The real backend will not have these.
   prototype: {
@@ -206,5 +215,6 @@ export const api = {
     setScenario: (patch: Partial<Scenario>) => memory.call(() => memory.setScenario(patch)),
     reset: () => memory.call(memory.reset),
     simulateCall: (ticketId: string) => memory.call(() => memory.simulateCall(ticketId)),
+    runDailyJob: (when: 'today' | 'dueDate' | 'dueDatePlus3') => memory.call(() => memory.runDailyJob(when)),
   },
 };
