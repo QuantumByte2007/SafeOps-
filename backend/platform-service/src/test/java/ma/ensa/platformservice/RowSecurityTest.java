@@ -43,7 +43,8 @@ class RowSecurityTest extends PlatformIntegrationTest {
         }
         assertThat(unguarded).as("tables holding organization data without forced row-level security").isEmpty();
         assertThat(guarded).containsExactlyInAnyOrder("organization", "site", "membership", "membership_site",
-                "email_verification", "signup_session", "email_outbox", "audit_log");
+                "email_verification", "signup_session", "email_outbox", "audit_log",
+                "subscription", "invoice", "payment", "payment_invoice", "webhook_event", "status_history", "notification_log");
     }
 
     @Test
@@ -77,7 +78,7 @@ class RowSecurityTest extends PlatformIntegrationTest {
     void writingIntoAnotherOrganizationIsRefusedByTheDatabase() {
         TenantContext caller = new TenantContext("u", "", UUID.randomUUID().toString(), "ACTIVE", "ORG_ADMIN", List.of(), false);
         Throwable refused = org.assertj.core.api.Assertions.catchThrowable(() -> TenantContextHolder.runAs(caller, "", () ->
-                jdbc.sql("INSERT INTO organization (id, name, type, plan_code, status, created_at) VALUES (?, 'x', 'clinic', 'PRO', 'ACTIVE', now())")
+                jdbc.sql("INSERT INTO organization (id, name, type, plan_code, status, created_at) VALUES (?, 'x', 'clinic', 'PRO', 'PENDING_PAYMENT', now())")
                         .param(UUID.randomUUID()).update()));
         assertThat(refused).hasStackTraceContaining("violates row-level security policy");
     }

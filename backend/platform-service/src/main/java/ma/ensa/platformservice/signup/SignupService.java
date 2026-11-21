@@ -61,6 +61,9 @@ public class SignupService {
         return new TenantContext("platform", "", organizationId.toString(), "", TenantContext.ORG_ADMIN, List.of(), false);
     }
 
+    /** The platform itself: the only context in which status, plan and due date may change. */
+    public static final TenantContext PLATFORM = new TenantContext("platform", "", "", "", "PLATFORM", List.of(), false);
+
     /** No organization yet: only the row matching the secret being redeemed is visible. */
     static final TenantContext REDEEMING = new TenantContext("platform", "", "", "", "", List.of(), false);
 
@@ -158,8 +161,9 @@ public class SignupService {
             throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
         }
         UUID organizationId = organizationOf(signupId, signupToken);
-        tx.executeWithoutResult(s -> tenants.as(inside(organizationId), "", () -> {
-            boolean verified = jdbc.sql("SELECT bool_or(email_verified) FROM membership WHERE role = 'ORG_ADMIN'")
+        // the status is changed in the PLATFORM context only (the database refuses it otherwise)
+        tx.executeWithoutResult(s -> tenants.as(PLATFORM, "", () -> {
+            boolean verified = jdbc.sql("SELECT bool_or(email_verified) FROM membership WHERE role = 'ORG_ADMIN' AND organization_id = ?").param(organizationId)
                     .query(Boolean.class).optional().orElse(false);
             if (!verified) {
                 throw new ApiException(HttpStatus.CONFLICT, "EMAIL_NOT_VERIFIED");
