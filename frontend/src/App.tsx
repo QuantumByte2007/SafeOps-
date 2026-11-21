@@ -7,6 +7,7 @@ import { StaffLogin } from './org/StaffLogin';
 import { OrgSpace } from './org/OrgSpace';
 import { BookingPage, ManageAppointmentPage, PublicQueuePage, TicketPage } from './customer/CustomerPages';
 import { PlatformConsole } from './platform/PlatformConsole';
+import { ScenarioSwitcher } from './shared/ScenarioSwitcher';
 
 /**
  * Routes by area. Customer pages are public: reached by a QR code or a link, never by an account.
@@ -17,6 +18,7 @@ import { PlatformConsole } from './platform/PlatformConsole';
  */
 export default function App() {
   return (
+    <>
     <Switch>
       <Route path="/" component={Landing} />
       <Route path="/login" component={StaffLogin} />
@@ -29,5 +31,8 @@ export default function App() {
       <Route path="/platform" component={PlatformConsole} />
       <Route><Landing /></Route>
     </Switch>
+    {/* PROTOTYPE only: removed with the real backend */}
+    <ScenarioSwitcher />
+    </>
   );
 }

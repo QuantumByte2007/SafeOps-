@@ -91,3 +91,38 @@
   .tool-group { margin-left: 0; }
   .table-card { overflow-x: auto; }
 }
+
+/* PROTOTYPE scenario panel */
+.proto-switcher-button {
+  position: fixed; right: 18px; bottom: 18px; z-index: 60; display: inline-flex; align-items: center; gap: 8px;
+  padding: 10px 16px; border-radius: 999px; border: 1px dashed #e7b765; background: #fff8ea; color: #8a560e;
+  font-weight: 700; font-size: 13px; box-shadow: 0 10px 30px rgba(18, 34, 53, .14); cursor: pointer;
+}
+.proto-switcher {
+  position: fixed; right: 18px; bottom: 18px; z-index: 60; width: min(320px, calc(100vw - 32px));
+  max-height: calc(100vh - 36px); overflow-y: auto; padding: 16px; border-radius: 20px;
+  background: hsl(var(--card)); color: hsl(var(--card-foreground)); border: 1px dashed #e7b765;
+  box-shadow: 0 18px 50px rgba(18, 34, 53, .2); font-size: 13px;
+}
+.proto-switcher-head { display: flex; align-items: center; justify-content: space-between; }
+.proto-switcher-head span { display: inline-flex; align-items: center; gap: 8px; color: #8a560e; }
+.proto-switcher-hint { margin: 6px 0 12px; color: hsl(var(--muted-foreground)); line-height: 1.4; }
+.proto-switcher-fields { display: grid; gap: 10px; }
+.proto-switcher-fields label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; }
+.proto-switcher-fields select {
+  padding: 8px 10px; border-radius: 10px; border: 1px solid hsl(var(--border));
+  background: hsl(var(--background)); color: inherit; font: inherit; font-weight: 500;
+}
+.proto-switcher-links { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 10px; }
+.proto-switcher-links a {
+  padding: 5px 9px; border-radius: 999px; background: hsl(var(--muted)); color: inherit;
+  text-decoration: none; font-size: 12px; font-weight: 600;
+}
+.proto-switcher-reset {
+  display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 0;
+  color: hsl(var(--muted-foreground)); cursor: pointer; font-size: 12px;
+}
+
+/* win over older rules such as ".setting-row span" or "td small" */
+span.lock-badge.lock-badge { display: inline-flex; flex-direction: row; font-size: 11.5px; line-height: 1.2; }
+small.cell-sub.cell-sub { display: block; font-size: 11.5px; line-height: 1.3; }
