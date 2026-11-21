@@ -17,6 +17,9 @@ public record TenantContext(String subject, String email, String organizationId,
     public static final String AGENT = "AGENT";
     public static final String MANAGER = "MANAGER";
     public static final String ORG_ADMIN = "ORG_ADMIN";
+    /** The provider's own staff: they belong to no organization and never see organization data. */
+    public static final String SUPER_ADMIN = "SUPER_ADMIN";
+    public static final String SUPPORT = "SUPPORT";
     /** A backend service calling another one (the gateway asking the platform). */
     public static final String SERVICE = "SERVICE";
 
@@ -57,6 +60,14 @@ public record TenantContext(String subject, String email, String organizationId,
     public TenantContext requireRole(String... allowed) {
         requireOrganization();
         if (Arrays.stream(allowed).noneMatch(role::equals)) {
+            throw new TenantAccessException(403, "FORBIDDEN");
+        }
+        return this;
+    }
+
+    /** The provider's staff only (no organization): SUPER_ADMIN, SUPPORT. */
+    public TenantContext requirePlatformRole(String... allowed) {
+        if (hasOrganization() || Arrays.stream(allowed).noneMatch(role::equals)) {
             throw new TenantAccessException(403, "FORBIDDEN");
         }
         return this;

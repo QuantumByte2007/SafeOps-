@@ -39,8 +39,15 @@ public class InternalContextController {
 
     @GetMapping("/context")
     public CallerContext context(@RequestParam String subject, @RequestParam(required = false) String organization) {
-        // 1. as the user: their own active memberships, in any organization (policy "own memberships")
         TenantContext asUser = new TenantContext(subject, "", "", "", "", List.of(), false);
+        // 0. the provider's own staff (SUPER_ADMIN, SUPPORT): no organization, so no organization data anywhere
+        String platformRole = tenants.as(asUser, "", () -> jdbc.sql("SELECT role FROM platform_staff WHERE subject = ?")
+                .param(subject).query(String.class).optional().orElse(null));
+        if (platformRole != null) {
+            return new CallerContext("", "", platformRole, List.of(), false);
+        }
+
+        // 1. as the user: their own active memberships, in any organization (policy "own memberships")
         List<Membership> memberships = tenants.as(asUser, "", () -> jdbc.sql("""
                         SELECT m.id, m.organization_id, m.role, m.read_only, o.status, p.modules
                         FROM membership m

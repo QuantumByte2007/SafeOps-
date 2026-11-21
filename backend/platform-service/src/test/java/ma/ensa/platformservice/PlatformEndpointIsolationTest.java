@@ -59,6 +59,14 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
             "POST /api/platform/webhooks/{provider}", "POST /api/platform/payments/fake/complete");
     static final Set<String> SERVICE = Set.of("GET /internal/context");
 
+    /** The provider's API: SUPER_ADMIN / SUPPORT only, never a member of an organization (ProviderTest covers it in depth). */
+    static final Map<String, Function<Org, MockHttpServletRequestBuilder>> PROVIDER_CASES = Map.of(
+            "GET /api/platform/admin/organizations", o -> get("/api/platform/admin/organizations"),
+            "POST /api/platform/admin/organizations/{id}/suspend", o -> post("/api/platform/admin/organizations/" + o.id() + "/suspend"),
+            "POST /api/platform/admin/organizations/{id}/lift", o -> post("/api/platform/admin/organizations/" + o.id() + "/lift"),
+            "POST /api/platform/admin/organizations/{id}/extend-grace", o -> post("/api/platform/admin/organizations/" + o.id() + "/extend-grace")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"until\":\"2026-11-25\"}"));
+
     /** One organization: two sites, an admin, a manager and an agent of site 1, an agent of site 2, a signup session. */
     record Org(UUID id, String name, UUID site1, UUID site2, UUID admin, UUID manager1, UUID agent1, UUID agent2, UUID signup, String token) {
         static Org create(String tag) {
@@ -127,6 +135,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
         classified.addAll(SERVICE);
         classified.addAll(TENANT_CASES.keySet());
         classified.addAll(SIGNUP_CASES.keySet());
+        classified.addAll(PROVIDER_CASES.keySet());
         assertThat(endpoints()).as("endpoints of platform-service vs the classification in this test")
                 .containsExactlyInAnyOrderElementsOf(classified);
     }
@@ -202,6 +211,32 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
     }
 
     @Test
+    void providerEndpointsRefuseEveryMemberOfAnOrganization() throws Exception {
+        String before = snapshot(B);
+        for (TenantContext member : List.of(A.adminContext(), A.as(A.manager1(), "MANAGER", A.site1()), A.as(A.agent1(), "AGENT", A.site1()))) {
+            for (String endpoint : PROVIDER_CASES.keySet()) {
+                MvcResult result = mvc.perform(PROVIDER_CASES.get(endpoint).apply(B).with(signedAs(member))).andReturn();
+                assertThat(result.getResponse().getStatus()).as(member.role() + " " + endpoint).isEqualTo(403);
+                assertThat(result.getResponse().getContentAsString()).doesNotContain(B.name());
+            }
+        }
+        assertThat(snapshot(B)).isEqualTo(before);
+    }
+
+    /** The provider's own staff reach no organization data through the organization-space endpoints. */
+    @Test
+    void providerStaffNeverReachOrganizationData() throws Exception {
+        TenantContext superAdmin = new TenantContext("super", "", "", "", "SUPER_ADMIN", List.of(), false);
+        String before = snapshot(B);
+        for (String endpoint : TENANT_CASES.keySet()) {
+            MvcResult result = mvc.perform(TENANT_CASES.get(endpoint).apply(new Target(B, B.site1(), B.agent1())).with(signedAs(superAdmin))).andReturn();
+            assertNothingOf(B, "SUPER_ADMIN " + endpoint, result);
+            assertNothingOf(A, "SUPER_ADMIN " + endpoint, result);
+        }
+        assertThat(snapshot(B)).isEqualTo(before);
+    }
+
+    @Test
     void serviceEndpointsRefuseMembers() throws Exception {
         for (String endpoint : SERVICE) {
             mvc.perform(get(endpoint.substring(4)).param("subject", B.subject(B.admin())).with(signedAs(A.adminContext())))
@@ -227,6 +262,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
         List<MockHttpServletRequestBuilder> requests = new ArrayList<>();
         TENANT_CASES.values().forEach(c -> requests.add(c.apply(new Target(B, B.site1(), B.agent1()))));
         requests.add(get("/internal/context").param("subject", B.subject(B.admin())));
+        PROVIDER_CASES.values().forEach(c -> requests.add(c.apply(B)));
         for (MockHttpServletRequestBuilder request : requests) {
             for (RequestPostProcessor forged : List.of(unsigned, wrongKey)) {
                 MvcResult result = mvc.perform(request.with(forged)).andReturn();
@@ -270,7 +306,8 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
             assertThat(status).as(what + " answered " + status + " " + body).isIn(400, 403, 404);
         } else {
             // a success is only allowed on the caller's own organization (e.g. GET /me, a new site of A)
-            assertThat(what).isIn("GET /api/platform/me", "GET /api/platform/sites", "GET /api/platform/staff", "POST /api/platform/sites");
+            assertThat(List.of("GET /api/platform/me", "GET /api/platform/sites", "GET /api/platform/staff", "POST /api/platform/sites"))
+                    .as(what + " answered " + status).anyMatch(what::endsWith);
         }
     }
 
