@@ -28,6 +28,7 @@ public abstract class PlatformIntegrationTest {
         registry.add("platform.public-url", () -> "http://app.test");
         registry.add("tiko.context.key", () -> KEY);
         registry.add("platform.payments.provider", () -> "fake");
+        registry.add("platform.billing.scheduler-enabled", () -> "false");
         registry.add("platform.payments.fake-webhook-secret", () -> FAKE_SECRET);
     }
 
@@ -47,5 +48,6 @@ public abstract class PlatformIntegrationTest {
     void mockMvc() {
         mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(tenantContextFilter.getFilter()).build();
         PlatformTestConfiguration.EMAIL_FAILS.set(false);
+        PlatformTestConfiguration.CLOCK.set(PlatformTestConfiguration.NOW);
     }
 }

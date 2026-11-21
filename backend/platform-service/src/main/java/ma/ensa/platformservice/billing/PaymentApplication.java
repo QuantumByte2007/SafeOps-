@@ -22,13 +22,18 @@ public class PaymentApplication {
     private final BillingCalendar calendar;
     private final Invoices invoices;
     private final Clock clock;
+    private final StatusMachine machine;
+    private final PlanChanges planChanges;
 
-    public PaymentApplication(JdbcClient jdbc, Platform platform, BillingCalendar calendar, Invoices invoices, Clock clock) {
+    public PaymentApplication(JdbcClient jdbc, Platform platform, BillingCalendar calendar, Invoices invoices, Clock clock,
+                              StatusMachine machine, PlanChanges planChanges) {
         this.jdbc = jdbc;
         this.platform = platform;
         this.calendar = calendar;
         this.invoices = invoices;
         this.clock = clock;
+        this.machine = machine;
+        this.planChanges = planChanges;
     }
 
     public void apply(UUID organizationId, UUID paymentId, String actor) {
@@ -59,24 +64,18 @@ public class PaymentApplication {
         statusAfterPayment(organizationId, actor);
     }
 
-    /** Back to ACTIVE when nothing due remains, except a MANUAL suspension, which only a SUPER_ADMIN lifts. */
+    /**
+     * Back to ACTIVE when nothing due remains (state machine, event PAYMENT_RECEIVED). A MANUAL
+     * suspension is not in the table: the payment is recorded, the status stays, the refusal is
+     * audited. Once ACTIVE, a downgrade whose date has come applies (the paid period has started).
+     */
     private void statusAfterPayment(UUID organizationId, String actor) {
-        record Status(String status, String reason) {
-        }
-        Status current = jdbc.sql("SELECT status, suspension_reason FROM organization WHERE id = ?").param(organizationId)
-                .query((rs, i) -> new Status(rs.getString(1), rs.getString(2))).single();
-        if ("SUSPENDED".equals(current.status()) && "MANUAL".equals(current.reason())) {
-            platform.audit(organizationId, actor, "TRANSITION_REFUSED", "PAYMENT_RECEIVED SUSPENDED/MANUAL -> ACTIVE");
+        LocalDate today = calendar.today();
+        if (invoices.overdue(organizationId, today)) {
             return;
         }
-        boolean waiting = List.of("PENDING_PAYMENT", "PAST_DUE", "SUSPENDED").contains(current.status());
-        if (waiting && !invoices.overdue(organizationId, calendar.today())) {
-            jdbc.sql("UPDATE organization SET status = 'ACTIVE', suspension_reason = NULL WHERE id = ?").param(organizationId).update();
-            jdbc.sql("""
-                            INSERT INTO status_history (id, organization_id, at, event, from_status, from_reason, to_status, to_reason, actor)
-                            VALUES (?, ?, ?, 'PAYMENT_RECEIVED', ?, ?, 'ACTIVE', NULL, ?)""")
-                    .params(UUID.randomUUID(), organizationId, OffsetDateTime.now(clock), current.status(), current.reason(), actor).update();
-            platform.audit(organizationId, actor, "STATUS_CHANGED", current.status() + " -> ACTIVE (PAYMENT_RECEIVED)");
+        if (machine.apply(organizationId, StatusMachine.Event.PAYMENT_RECEIVED, StatusMachine.State.ACTIVE, actor) != StatusMachine.Result.REFUSED) {
+            planChanges.applyPendingDowngrade(organizationId, today, actor);
         }
     }
 }

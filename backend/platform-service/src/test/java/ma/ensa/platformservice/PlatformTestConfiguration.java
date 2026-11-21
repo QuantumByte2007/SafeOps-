@@ -27,10 +27,13 @@ public class PlatformTestConfiguration {
         return new TestIdentityProvider();
     }
 
+    /** Fixed at NOW; a test may move it, the base class puts it back before each test. */
+    public static final MutableClock CLOCK = new MutableClock(NOW, PlatformConfiguration.ZONE);
+
     @Bean
     @Primary
     Clock testClock() {
-        return Clock.fixed(NOW, PlatformConfiguration.ZONE);
+        return CLOCK;
     }
 
     @Bean
