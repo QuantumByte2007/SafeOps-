@@ -8,10 +8,12 @@ import { OrgSpace } from './org/OrgSpace';
 import { BookingPage, ManageAppointmentPage, PublicQueuePage, TicketPage } from './customer/CustomerPages';
 import { PlatformConsole } from './platform/PlatformConsole';
 import { ScenarioSwitcher } from './shared/ScenarioSwitcher';
+import { Signup } from './signup/Signup';
 
 /**
  * Routes by area. Customer pages are public: reached by a QR code or a link, never by an account.
- *   /                 landing          /login, /app/:page   organization space
+ *   /                 landing          /signup/:step        signup flow
+ *   /login, /app/:page                 organization space
  *   /q/:code          queue (QR)       /q/:code/rdv         book by email
  *   /t/:id            ticket           /rdv/:token          manage an appointment
  *   /platform         platform console
@@ -22,6 +24,8 @@ export default function App() {
     <Switch>
       <Route path="/" component={Landing} />
       <Route path="/login" component={StaffLogin} />
+      <Route path="/signup">{() => <Signup step="type" />}</Route>
+      <Route path="/signup/:step">{params => <Signup step={params.step} />}</Route>
       <Route path="/app">{() => <OrgSpace page="dashboard" />}</Route>
       <Route path="/app/:page">{params => <OrgSpace page={params.page} />}</Route>
       <Route path="/q/:code/rdv">{params => <BookingPage code={params.code} />}</Route>
