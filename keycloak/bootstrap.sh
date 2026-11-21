@@ -188,6 +188,8 @@ BACKEND_UUID=$(client_uuid "$BACKEND_CLIENT_ID")
 SECRET=$(kc get "clients/$BACKEND_UUID/client-secret" -r "$REALM" \
   | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
 [ -n "$SECRET" ] || { log "could not read the $BACKEND_CLIENT_ID secret"; exit 1; }
+# a generated secret is letters, digits, "-" or "_": anything else means it was not read correctly
+[[ "$SECRET" =~ ^[A-Za-z0-9_-]{16,}$ ]] || { log "the $BACKEND_CLIENT_ID secret read back has an unexpected shape"; exit 1; }
 [ -z "$BACKEND_CLIENT_SECRET" ] || [ "$SECRET" = "$BACKEND_CLIENT_SECRET" ] \
   || { log "the configured $BACKEND_CLIENT_ID secret did not match"; exit 1; }
 
@@ -207,8 +209,10 @@ chmod 400 "$OUT_DIR/gateway.properties"
 log "secret of $BACKEND_CLIENT_ID written to $OUT_DIR/gateway.properties"
 
 PLATFORM_UUID=$(client_uuid "$PLATFORM_CLIENT_ID")
-PLATFORM_SECRET=$(kc get "clients/$PLATFORM_UUID/client-secret" -r "$REALM"   | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([^"]*\)".*//p')
+PLATFORM_SECRET=$(kc get "clients/$PLATFORM_UUID/client-secret" -r "$REALM"   | sed -n 's/.*"value"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
 [ -n "$PLATFORM_SECRET" ] || { log "could not read the $PLATFORM_CLIENT_ID secret"; exit 1; }
+# a generated secret is letters, digits, "-" or "_": anything else means it was not read correctly
+[[ "$PLATFORM_SECRET" =~ ^[A-Za-z0-9_-]{16,}$ ]] || { log "the $PLATFORM_CLIENT_ID secret read back has an unexpected shape"; exit 1; }
 mkdir -p "$PLATFORM_OUT_DIR"
 cat > "$PLATFORM_OUT_DIR/platform.properties.tmp" <<EOF
 # written by keycloak/bootstrap.sh - do not edit, re-run keycloak-init instead

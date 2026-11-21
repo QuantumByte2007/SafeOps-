@@ -1,12 +1,21 @@
 /**
  * THE api layer. Every screen gets its data from this file, and only from this file.
  *
- * Today it answers from an in-memory PROTOTYPE store (./api-memory.ts), because the backend does
- * not support the target model yet. To plug the real backend in, rewrite the functions of `api`
- * below with fetch() calls: the types and the error codes are the contract the screens rely on,
- * so the screens do not change.
+ * The organization space and the signup talk to the real backend (./api-server.ts, through the
+ * api-gateway): signup, sign-in, organization, sites, staff, queues, the counter and the staff
+ * side of appointments. There is no switch: that path is always the real one.
+ *
+ * What the backend does not do yet (step 2B) is split in two:
+ *   - in the organization space it is NOT faked: the calls reject with NOT_CONNECTED and the
+ *     screens say "not connected yet" (plan change, payments after signup, audit, reminders,
+ *     ticket transfer);
+ *   - the public customer pages and the platform console still run on the in-memory PROTOTYPE
+ *     store (./api-memory.ts), and say so on screen.
+ * The types and the error codes are the contract the screens rely on.
  */
 import * as memory from './api-memory';
+import * as server from './api-server';
+import { onServerChange } from './http';
 
 // ---------------------------------------------------------------- reference data
 
@@ -108,7 +117,8 @@ export type Session = {
   plan: Plan;
 };
 
-export type Dashboard = { waiting: number; servedToday: number; appointmentsToday: number; openQueues: number };
+/** servedToday is null when the server does not count it (yet). */
+export type Dashboard = { waiting: number; servedToday: number | null; appointmentsToday: number; openQueues: number };
 
 export type PlanChange = { effective: 'NOW' | 'NEXT_DUE_DATE'; plan: PlanCode; date: string };
 
@@ -136,6 +146,8 @@ export type SignupDraft = {
   type: OrgType | null; plan: PlanCode | null;
   orgName: string; adminName: string; email: string;
   emailVerified: boolean; orgId: string | null; onboarded: boolean;
+  /** The organization's status once the account exists (PENDING_PAYMENT until paid). */
+  status?: OrgStatus | null;
 };
 export type Checkout = {
   plan: PlanCode; monthlyPrice: number | null;
@@ -160,6 +172,11 @@ export const ERROR_CODES = [
   'MODULE_LOCKED', 'PLAN_LIMIT', 'ORG_SUSPENDED', 'ORG_NOT_ACTIVE', 'FORBIDDEN', 'NOT_FOUND',
   'SERVICE_UNAVAILABLE', 'LAST_ADMIN', 'PLAN_CHANGE_BLOCKED', 'APPOINTMENT_LIMIT', 'QUEUE_CLOSED',
   'SLOT_TAKEN', 'INVALID', 'READ_ONLY', 'TRANSITION_REFUSED',
+  // sent by the real backend
+  'UNAUTHENTICATED', 'NO_ORGANIZATION', 'PLATFORM_UNAVAILABLE', 'EMAIL_TAKEN', 'WEAK_PASSWORD', 'EMAIL_NOT_VERIFIED',
+  'NOT_PENDING_PAYMENT', 'INVALID_TOKEN', 'QUEUE_HAS_TICKETS', 'CONFLICT', 'INVALID_TRANSITION',
+  // a feature of the organization space the backend does not offer yet (step 2B)
+  'NOT_CONNECTED',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -169,44 +186,87 @@ export class ApiError extends Error {
 
 // ---------------------------------------------------------------- the api
 
-export const api = {
-  /** The data hooks listen here and reload when data changed elsewhere (another screen, the switcher). */
+export type { Invitation, OutboxMessage } from './api-server';
+
+/** Organization-space features the backend does not offer yet (step 2B): refused, never faked. */
+const notConnected = (): Promise<never> => Promise.reject(new ApiError(501, 'NOT_CONNECTED'));
+
+/**
+ * The in-memory PROTOTYPE store, complete. Used by the public customer pages and the platform
+ * console (not connected yet), and by the tests of the business rules planned for step 2B.
+ */
+export const prototypeStore = {
   subscribe: memory.subscribe,
-
   plans: () => memory.call(memory.plans),
-
-  // organization space (staff)
   session: () => memory.call(memory.session),
-  dashboard: (siteId: string) => memory.call(() => memory.dashboard(siteId)),
   sites: () => memory.call(memory.sites),
-  createSite: (input: SiteInput) => memory.call(() => memory.createSite(input)),
-  updateSite: (id: string, input: SiteInput) => memory.call(() => memory.updateSite(id, input)),
-  queues: (siteId: string) => memory.call(() => memory.queues(siteId)),
-  createQueue: (siteId: string, input: QueueInput) => memory.call(() => memory.createQueue(siteId, input)),
-  updateQueue: (id: string, input: QueueInput) => memory.call(() => memory.updateQueue(id, input)),
-  deleteQueue: (id: string) => memory.call(() => memory.deleteQueue(id)),
   counter: (queueId: string) => memory.call(() => memory.counter(queueId)),
-  setQueueOpen: (queueId: string, open: boolean) => memory.call(() => memory.setQueueOpen(queueId, open)),
   callNext: (queueId: string) => memory.call(() => memory.callNext(queueId)),
-  served: (ticketId: string) => memory.call(() => memory.closeTicket(ticketId, 'SERVED')),
-  noShow: (ticketId: string) => memory.call(() => memory.closeTicket(ticketId, 'NO_SHOW')),
-  transferTicket: (ticketId: string, toQueueId: string) => memory.call(() => memory.transferTicket(ticketId, toQueueId)),
-  siteAppointments: (siteId: string) => memory.call(() => memory.siteAppointments(siteId)),
-  completeAppointment: (id: string) => memory.call(() => memory.closeAppointment(id, 'COMPLETED')),
-  noShowAppointment: (id: string) => memory.call(() => memory.closeAppointment(id, 'NO_SHOW')),
-  exportAppointments: (siteId: string) => memory.call(() => memory.exportAppointments(siteId)),
-  reminders: () => memory.call(memory.reminders),
-  setReminders: (on: boolean) => memory.call(() => memory.setReminders(on)),
   staff: () => memory.call(memory.staff),
-  inviteStaff: (input: StaffInput) => memory.call(() => memory.inviteStaff(input)),
-  setStaffActive: (id: string, active: boolean) => memory.call(() => memory.setStaffActive(id, active)),
-  audit: () => memory.call(memory.audit),
   changePlan: (plan: PlanCode) => memory.call(() => memory.changePlan(plan)),
   downgradeChoice: () => memory.call(memory.downgradeChoice),
   confirmChoice: (siteIds: string[], staffIds: string[]) => memory.call(() => memory.confirmChoice(siteIds, staffIds)),
   payNow: () => memory.call(memory.payNow),
+  publicQueue: (code: string) => memory.call(() => memory.publicQueue(code)),
+  takeTicket: (code: string, name: string) => memory.call(() => memory.takeTicket(code, name)),
+  organizations: () => memory.call(memory.organizations),
+  platformAudit: () => memory.call(memory.platformAudit),
+  platformSuspend: (orgId: string) => memory.call(() => memory.platformSuspend(orgId)),
+  platformLift: (orgId: string) => memory.call(() => memory.platformLift(orgId)),
+  platformCancel: (orgId: string) => memory.call(() => memory.platformCancel(orgId)),
+  prototype: {
+    scenario: () => memory.call(memory.scenario),
+    setScenario: (patch: Partial<Scenario>) => memory.call(() => memory.setScenario(patch)),
+    reset: () => memory.call(memory.reset),
+    simulateCall: (ticketId: string) => memory.call(() => memory.simulateCall(ticketId)),
+    runDailyJob: (when: 'today' | 'dueDate' | 'dueDatePlus3') => memory.call(() => memory.runDailyJob(when)),
+  },
+};
 
-  // public customer pages: reached by QR code or link, no account, no organization id sent
+export const api = {
+  /** The data hooks listen here and reload when data changed (a write to the server, or the prototype store). */
+  subscribe: (listener: () => void) => {
+    const fromServer = onServerChange(listener);
+    const fromMemory = memory.subscribe(listener);
+    return () => { fromServer(); fromMemory(); };
+  },
+
+  plans: server.plans,
+
+  // organization space (staff) - real backend
+  session: server.session,
+  dashboard: server.dashboard,
+  sites: server.sites,
+  createSite: server.createSite,
+  updateSite: server.updateSite,
+  queues: server.queues,
+  createQueue: server.createQueue,
+  updateQueue: server.updateQueue,
+  deleteQueue: server.deleteQueue,
+  counter: server.counter,
+  setQueueOpen: server.setQueueOpen,
+  callNext: server.callNext,
+  served: server.served,
+  noShow: server.noShow,
+  siteAppointments: server.siteAppointments,
+  completeAppointment: server.completeAppointment,
+  noShowAppointment: server.noShowAppointment,
+  exportAppointments: server.exportAppointments,
+  staff: server.staff,
+  inviteStaff: server.inviteStaff,
+  setStaffActive: server.setStaffActive,
+
+  // organization space - not connected yet (step 2B)
+  transferTicket: (_ticketId: string, _toQueueId: string): Promise<Counter> => notConnected(),
+  reminders: (): Promise<{ available: boolean; enabled: boolean }> => notConnected(),
+  setReminders: (_on: boolean): Promise<{ available: boolean; enabled: boolean }> => notConnected(),
+  audit: (): Promise<AuditEntry[]> => notConnected(),
+  changePlan: (_plan: PlanCode): Promise<PlanChange> => notConnected(),
+  downgradeChoice: (): Promise<DowngradeChoice> => notConnected(),
+  confirmChoice: (_siteIds: string[], _staffIds: string[]): Promise<DowngradeChoice> => notConnected(),
+  payNow: (): Promise<void> => notConnected(),
+
+  // public customer pages: reached by QR code or link, no account - PROTOTYPE store (step 2B)
   publicQueue: (code: string) => memory.call(() => memory.publicQueue(code)),
   takeTicket: (code: string, name: string) => memory.call(() => memory.takeTicket(code, name)),
   ticket: (id: string) => memory.call(() => memory.ticket(id)),
@@ -215,28 +275,23 @@ export const api = {
   appointmentByToken: (token: string) => memory.call(() => memory.appointmentByToken(token)),
   cancelAppointmentByToken: (token: string) => memory.call(() => memory.cancelAppointmentByToken(token)),
 
-  // signup
-  signup: () => memory.call(memory.signupDraft),
-  signupChoose: (type: OrgType, plan: PlanCode | null) => memory.call(() => memory.signupChoose(type, plan)),
-  signupAccount: (orgName: string, adminName: string, email: string) => memory.call(() => memory.signupAccount(orgName, adminName, email)),
-  signupVerifyEmail: () => memory.call(memory.signupVerifyEmail),
-  checkout: () => memory.call(memory.checkout),
-  pay: () => memory.call(memory.pay),
-  onboarding: (input: OnboardingInput) => memory.call(() => memory.onboarding(input)),
+  // signup - real backend (e-mail and payment are simulated on the server)
+  signup: server.signupDraft,
+  signupChoose: server.signupChoose,
+  signupAccount: server.signupAccount,
+  signupEmails: server.signupEmails,
+  signupVerify: server.signupVerify,
+  checkout: server.checkout,
+  pay: server.pay,
+  onboarding: server.onboarding,
 
-  // platform console
-  organizations: () => memory.call(memory.organizations),
-  platformAudit: () => memory.call(memory.platformAudit),
-  platformSuspend: (orgId: string) => memory.call(() => memory.platformSuspend(orgId)),
-  platformLift: (orgId: string) => memory.call(() => memory.platformLift(orgId)),
-  platformCancel: (orgId: string) => memory.call(() => memory.platformCancel(orgId)),
+  // platform console - PROTOTYPE store (step 2B)
+  organizations: prototypeStore.organizations,
+  platformAudit: prototypeStore.platformAudit,
+  platformSuspend: prototypeStore.platformSuspend,
+  platformLift: prototypeStore.platformLift,
+  platformCancel: prototypeStore.platformCancel,
 
-  // PROTOTYPE only: the scenario switcher. The real backend will not have these.
-  prototype: {
-    scenario: () => memory.call(memory.scenario),
-    setScenario: (patch: Partial<Scenario>) => memory.call(() => memory.setScenario(patch)),
-    reset: () => memory.call(memory.reset),
-    simulateCall: (ticketId: string) => memory.call(() => memory.simulateCall(ticketId)),
-    runDailyJob: (when: 'today' | 'dueDate' | 'dueDatePlus3') => memory.call(() => memory.runDailyJob(when)),
-  },
+  // PROTOTYPE only: the scenario switcher of the pages that still use the prototype store.
+  prototype: prototypeStore.prototype,
 };

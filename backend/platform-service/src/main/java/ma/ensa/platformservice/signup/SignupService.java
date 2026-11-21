@@ -148,6 +148,34 @@ public class SignupService {
                 daysInMonth - today.getDayOfMonth() + 1, daysInMonth, today.with(TemporalAdjusters.firstDayOfNextMonth()));
     }
 
+    /**
+     * SIMULATED payment only (404 otherwise): stands in for the payment provider's confirmation.
+     * The e-mail must be verified first. PENDING_PAYMENT becomes ACTIVE; the next due date is the
+     * 1st of next month (Africa/Casablanca), the first month being paid pro rata.
+     */
+    public SignupStatus simulatedPayment(UUID signupId, String signupToken) {
+        if (!properties.payments().simulated()) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
+        }
+        UUID organizationId = organizationOf(signupId, signupToken);
+        tx.executeWithoutResult(s -> tenants.as(inside(organizationId), "", () -> {
+            boolean verified = jdbc.sql("SELECT bool_or(email_verified) FROM membership WHERE role = 'ORG_ADMIN'")
+                    .query(Boolean.class).optional().orElse(false);
+            if (!verified) {
+                throw new ApiException(HttpStatus.CONFLICT, "EMAIL_NOT_VERIFIED");
+            }
+            int changed = jdbc.sql("UPDATE organization SET status = 'ACTIVE', due_date = ? WHERE id = ? AND status = 'PENDING_PAYMENT'")
+                    .params(LocalDate.now(clock).with(TemporalAdjusters.firstDayOfNextMonth()), organizationId).update();
+            if (changed == 0) {
+                throw new ApiException(HttpStatus.CONFLICT, "NOT_PENDING_PAYMENT");
+            }
+            audit(organizationId, "Plateforme", "PAYMENT_RECEIVED", "Paiement simulé (aucun prestataire connecté)");
+            audit(organizationId, "Plateforme", "ORG_ACTIVATED", "");
+            return null;
+        }));
+        return status(signupId, signupToken);
+    }
+
     /** SIMULATED e-mail only: the unfinished signup may read the messages it was sent. */
     public List<OutboxMessage> outbox(UUID signupId, String signupToken) {
         if (!properties.email().simulated()) {

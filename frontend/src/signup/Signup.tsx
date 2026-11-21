@@ -1,42 +1,52 @@
 /**
- * Signup: type and plan, admin account, e-mail check, payment (Stripe test mode behind a payment
- * interface), activation by the signed webhook, then the onboarding wizard.
- * The organization becomes ACTIVE only when the webhook arrives: the payment page's redirect
- * alone never activates it.
+ * Signup, on the real backend (platform-service through the api-gateway):
+ *   type and plan -> admin account (organization PENDING_PAYMENT + first ORG_ADMIN in Keycloak)
+ *   -> e-mail check (link with a one-time token) -> payment -> activation -> first sign-in
+ *   -> onboarding wizard (first site, first queue, optional colleague).
+ * Two parts are SIMULATED on the server, and the screens say so: the e-mail (it lands in an
+ * outbox this tab can read) and the payment (no payment provider is connected yet).
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
-import { ArrowLeft, ArrowRight, Building2, Check, CreditCard, Landmark, LoaderCircle, Lock, MailCheck, Stethoscope, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Building2, Check, Inbox, Landmark, LoaderCircle, Lock, LogIn, MailCheck, Stethoscope, type LucideIcon } from 'lucide-react';
 import { ORG_TYPES, PLAN_CODES, api, type OrgType, type PlanCode, type SignupDraft } from '../api';
+import { accessToken, login } from '../auth';
 import { VocabularyProvider, formatDay, translate, useT, type TKey } from '../i18n';
 import { PlanCard } from '../landing/Landing';
 import { useApi } from '../shared/use-api';
-import { Brand, ErrorNote, PrototypeTag, QrPlaceholder, planName } from '../shared/ui';
+import { Brand, ErrorNote, Pill, planName } from '../shared/ui';
 
 const STEPS = ['type', 'plan', 'account', 'verify', 'payment', 'activating', 'onboarding'] as const;
 type Step = (typeof STEPS)[number];
 const TYPE_ICONS: Record<OrgType, LucideIcon> = { clinic: Stethoscope, agency: Building2, counter: Landmark };
 
 /** The first step the draft still needs: a later step cannot be opened before. */
-function firstOpenStep(d: SignupDraft, status: string | null): Step {
+function firstOpenStep(d: SignupDraft): Step {
   if (!d.type) return 'type';
   if (!d.plan) return 'plan';
   if (!d.orgId) return 'account';
   if (!d.emailVerified) return 'verify';
-  if (status === 'PENDING_PAYMENT') return 'payment';
+  if (d.status === 'PENDING_PAYMENT') return 'payment';
   return 'onboarding';
 }
 
 export function Signup({ step }: { step: string }) {
+  const search = useSearch();
+  const token = new URLSearchParams(search).get('token');
+  // the link of the verification e-mail: /signup/verify?token=...
+  if (step === 'verify' && token) return <VerifyLink token={token} />;
+  return <SignupSteps step={step} />;
+}
+
+function SignupSteps({ step }: { step: string }) {
   const draft = useApi(() => api.signup(), []);
-  const session = useApi(() => api.session(), []);
-  if (!draft.data || !session.data) return null;
+  if (draft.error) return <SignupShell step="type"><ErrorNote error={draft.error} /></SignupShell>;
+  if (!draft.data) return null;
   const d = draft.data;
-  const status = d.orgId && session.data.org.id === d.orgId ? session.data.org.status : null;
   const wanted = (STEPS as readonly string[]).includes(step) ? (step as Step) : 'type';
-  const limit = firstOpenStep(d, status);
+  const limit = firstOpenStep(d);
   // payment and activation can be revisited; nothing after the first missing piece can be opened
-  const allowed = STEPS.indexOf(wanted) <= STEPS.indexOf(limit) || (wanted === 'activating' && !!d.emailVerified);
+  const allowed = STEPS.indexOf(wanted) <= STEPS.indexOf(limit) || (wanted === 'activating' && d.emailVerified);
   const current: Step = allowed ? wanted : limit;
   return (
     <VocabularyProvider type={d.type ?? 'agency'}>
@@ -46,8 +56,8 @@ export function Signup({ step }: { step: string }) {
         {current === 'account' && <AccountStep draft={d} />}
         {current === 'verify' && <VerifyStep draft={d} />}
         {current === 'payment' && <PaymentStep />}
-        {current === 'activating' && <ActivatingStep />}
-        {current === 'onboarding' && <OnboardingStep draft={d} />}
+        {current === 'activating' && <ActivatingStep draft={d} />}
+        {current === 'onboarding' && <OnboardingStep />}
       </SignupShell>
     </VocabularyProvider>
   );
@@ -58,7 +68,7 @@ function SignupShell({ step, children }: { step: Step; children: ReactNode }) {
   const index = STEPS.indexOf(step);
   return (
     <main className="signup-page landing-bg">
-      <header className="landing-nav pill-nav"><Brand /><PrototypeTag /><Link href="/" className="btn-light"><ArrowLeft size={15} /> {t('common.home')}</Link></header>
+      <header className="landing-nav pill-nav"><Brand /><Link href="/" className="btn-light"><ArrowLeft size={15} /> {t('common.home')}</Link></header>
       <ol className="signup-stepper" aria-label={t('signup.stepsLabel')}>
         {STEPS.map((s, i) => (
           <li key={s} className={`${i === index ? 'active' : ''} ${i < index ? 'done' : ''}`} aria-current={i === index ? 'step' : undefined}>
@@ -142,22 +152,21 @@ function AccountStep({ draft }: { draft: SignupDraft }) {
     const data = new FormData(e.currentTarget);
     if (data.get('password') !== data.get('password2')) { setMismatch(true); return; }
     setMismatch(false); setBusy(true); setError(null);
-    // PROTOTYPE: the password is not sent anywhere; the identity provider will own it
-    api.signupAccount(String(data.get('orgName') ?? ''), String(data.get('adminName') ?? ''), String(data.get('email') ?? ''))
+    // the password goes to the identity provider (Keycloak) through the platform, and is stored nowhere else
+    api.signupAccount(String(data.get('orgName') ?? ''), String(data.get('adminName') ?? ''), String(data.get('email') ?? ''), String(data.get('password') ?? ''))
       .then(() => navigate('/signup/verify')).catch(setError).finally(() => setBusy(false));
   };
   return (
     <>
       <StepHead step="account" title={t('signup.account.title')} text={t('signup.account.text', { plan: draft.plan ? planName(t, draft.plan) : '' })} />
       <form className="soft-card signup-form" onSubmit={submit}>
-        <label>{t('signup.account.orgName')}<input name="orgName" required maxLength={80} defaultValue={draft.orgName} placeholder={t('signup.account.orgNamePlaceholder')} /></label>
-        <label>{t('signup.account.adminName')}<input name="adminName" required maxLength={60} defaultValue={draft.adminName} autoComplete="name" /></label>
+        <label>{t('signup.account.orgName')}<input name="orgName" required maxLength={120} defaultValue={draft.orgName} placeholder={t('signup.account.orgNamePlaceholder')} /></label>
+        <label>{t('signup.account.adminName')}<input name="adminName" required maxLength={120} defaultValue={draft.adminName} autoComplete="name" /></label>
         <label>{t('signup.account.email')}<input name="email" type="email" required defaultValue={draft.email} autoComplete="email" /></label>
-        <label>{t('signup.account.password')}<input name="password" type="password" required minLength={8} autoComplete="new-password" /></label>
-        <label>{t('signup.account.password2')}<input name="password2" type="password" required minLength={8} autoComplete="new-password" /></label>
+        <label>{t('signup.account.password')}<input name="password" type="password" required minLength={8} maxLength={128} autoComplete="new-password" /></label>
+        <label>{t('signup.account.password2')}<input name="password2" type="password" required minLength={8} maxLength={128} autoComplete="new-password" /></label>
         {mismatch && <p className="safe-note" role="alert">{t('signup.account.mismatch')}</p>}
         <ErrorNote error={error} />
-        <p className="proto-note small-print"><PrototypeTag /> {t('signup.account.proto')}</p>
         <div className="signup-actions">
           <Link href="/signup/plan" className="btn-light"><ArrowLeft size={15} /> {t('common.back')}</Link>
           <button type="submit" className="btn-dark" disabled={busy} data-testid="signup-create">{busy ? t('common.wait') : t('signup.account.submit')} <ArrowRight size={15} /></button>
@@ -169,22 +178,54 @@ function AccountStep({ draft }: { draft: SignupDraft }) {
 
 // ---------------------------------------------------------------- 4. e-mail check
 
+/** SIMULATED e-mail: the platform keeps the message in an outbox; this tab shows it. */
 function VerifyStep({ draft }: { draft: SignupDraft }) {
   const t = useT();
-  const [, navigate] = useLocation();
-  const confirm = () => { void api.signupVerifyEmail().then(() => navigate('/signup/payment')); };
+  const emails = useApi(() => api.signupEmails(), []);
+  const link = (body: string) => body.match(/https?:\/\/\S+\/signup\/verify\?token=[A-Za-z0-9_-]+/)?.[0] ?? null;
   return (
     <div className="soft-card signup-center">
       <span className="signup-icon"><MailCheck size={26} /></span>
       <StepHead step="verify" title={t('signup.verify.title')} text={t('signup.verify.text', { email: draft.email })} />
       <p className="muted">{t('signup.verify.why')}</p>
-      <div className="proto-note"><PrototypeTag /> {t('signup.verify.proto')}</div>
-      <button className="btn-dark" onClick={confirm} data-testid="signup-verify">{t('signup.verify.simulate')} <ArrowRight size={15} /></button>
+      <section className="simulated-inbox" aria-label={t('signup.verify.inbox')} data-testid="simulated-inbox">
+        <div className="label"><Inbox size={14} /> {t('signup.verify.inbox')} <Pill tone="gray">{t('signup.simulated')}</Pill></div>
+        <ErrorNote error={emails.error} />
+        {(emails.data ?? []).map((m, i) => {
+          const url = link(m.body);
+          const path = url ? new URL(url).pathname + new URL(url).search : null;
+          return (
+            <article key={i} className="inbox-message">
+              <b>{m.subject}</b><small>{m.recipient}</small>
+              {path && <Link href={path} className="btn-dark" data-testid="signup-verify">{t('signup.verify.open')} <ArrowRight size={15} /></Link>}
+            </article>
+          );
+        })}
+        <p className="muted small-print">{t('signup.verify.simulatedNote')}</p>
+      </section>
     </div>
   );
 }
 
-// ---------------------------------------------------------------- 5. payment (Stripe test mode)
+/** The link of the verification e-mail. Uses its token once, then continues with the payment. */
+function VerifyLink({ token }: { token: string }) {
+  const t = useT();
+  const [, navigate] = useLocation();
+  const [state, setState] = useState<'busy' | 'done' | unknown>('busy');
+  useEffect(() => { api.signupVerify(token).then(() => setState('done'), setState); }, [token]);
+  return (
+    <SignupShell step="verify">
+      <div className="soft-card signup-center" data-testid="verify-link">
+        <span className={`signup-icon ${state === 'done' ? 'ok' : ''}`}>{state === 'busy' ? <LoaderCircle size={26} className="spin" /> : state === 'done' ? <Check size={26} /> : <MailCheck size={26} />}</span>
+        <StepHead step="verify" title={t(state === 'done' ? 'signup.verify.done' : state === 'busy' ? 'common.wait' : 'signup.verify.failed')} />
+        {state !== 'busy' && state !== 'done' && <ErrorNote error={state} />}
+        {state === 'done' && <button className="btn-dark" onClick={() => navigate('/signup/payment')} data-testid="signup-to-payment">{t('signup.verify.continue')} <ArrowRight size={15} /></button>}
+      </div>
+    </SignupShell>
+  );
+}
+
+// ---------------------------------------------------------------- 5. payment (SIMULATED)
 
 function PaymentStep() {
   const t = useT();
@@ -208,70 +249,74 @@ function PaymentStep() {
           <div className="checkout-line"><span>{t('signup.payment.next')}</span><b>{formatDay(c.nextFullPayment)}</b></div>
           <p className="muted small-print">{t('signup.payment.rule')}</p>
         </section>
-        <section className="stripe-box" aria-label={t('signup.payment.stripe')}>
-          <div className="stripe-top"><span className="stripe-word">stripe</span><span className="stripe-test">{t('signup.payment.testMode')}</span></div>
-          <div className="stripe-field"><CreditCard size={16} /><span>4242 4242 4242 4242</span><small>{t('signup.payment.testCard')}</small></div>
+        <section className="stripe-box" aria-label={t('signup.payment.box')} data-testid="simulated-payment">
+          <div className="stripe-top"><span className="stripe-word">{t('signup.payment.box')}</span><span className="stripe-test">{t('signup.simulated')}</span></div>
           <p className="stripe-note"><Lock size={13} /> {t('signup.payment.noRealCard')}</p>
           <ErrorNote error={error} />
           <button className="stripe-pay" disabled={busy} onClick={pay} data-testid="signup-pay">{busy ? t('common.wait') : t('signup.payment.pay')}</button>
         </section>
       </div>
-      <p className="proto-note small-print"><PrototypeTag /> {t('signup.payment.proto')}</p>
     </>
   );
 }
 
-// ---------------------------------------------------------------- 6. activation (waits for the webhook)
+// ---------------------------------------------------------------- 6. activation
 
-function ActivatingStep() {
+function ActivatingStep({ draft }: { draft: SignupDraft }) {
   const t = useT();
-  const [, navigate] = useLocation();
-  const session = useApi(() => api.session(), []);
-  const active = session.data?.org.status === 'ACTIVE';
-  useEffect(() => {
-    if (!active) return;
-    const timer = setTimeout(() => navigate('/signup/onboarding'), 1200);
-    return () => clearTimeout(timer);
-  }, [active, navigate]);
+  const active = draft.status === 'ACTIVE';
   return (
     <div className="soft-card signup-center" data-testid="signup-activating">
       <span className={`signup-icon ${active ? 'ok' : ''}`}>{active ? <Check size={26} /> : <LoaderCircle size={26} className="spin" />}</span>
-      <StepHead step="activating" title={t(active ? 'signup.activating.done' : 'signup.activating.title')} text={t('signup.activating.text')} />
-      <p className="muted small-print">{t('signup.activating.why')}</p>
+      <StepHead step="activating" title={t(active ? 'signup.activating.done' : 'signup.activating.title')} text={t(active ? 'signup.activating.signIn' : 'signup.activating.text')} />
+      {active && <button className="btn-dark" onClick={() => login('/signup/onboarding')} data-testid="signup-sign-in"><LogIn size={15} /> {t('signup.activating.signInButton')}</button>}
     </div>
   );
 }
 
-// ---------------------------------------------------------------- 7. onboarding wizard
+// ---------------------------------------------------------------- 7. onboarding wizard (signed in)
 
-function OnboardingStep({ draft }: { draft: SignupDraft }) {
+function OnboardingStep() {
   const t = useT();
+  const signedIn = useApi(() => accessToken().then(token => token !== null), []);
+  const sites = useApi(() => (signedIn.data ? api.sites() : Promise.resolve(null)), [signedIn.data]);
   const [part, setPart] = useState(0);
   const [values, setValues] = useState({ siteName: '', city: '', address: '', queueName: '', prefix: 'A', inviteEmail: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [publicCode, setPublicCode] = useState<string | null>(null);
+  const [done, setDone] = useState<{ invited: { email: string; temporaryPassword: string } | null } | null>(null);
   const field = (name: keyof typeof values) => ({ name, value: values[name], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValues(v => ({ ...v, [name]: e.target.value })) });
 
-  if (draft.onboarded && !publicCode) {
-    return <div className="soft-card signup-center"><StepHead step="onboarding" title={t('signup.onboarding.already')} /><Link href="/app/dashboard" className="btn-dark">{t('signup.onboarding.open')} <ArrowRight size={15} /></Link></div>;
+  if (signedIn.data === undefined) return <p className="muted">{t('common.loading')}</p>;
+  if (!signedIn.data) {
+    return (
+      <div className="soft-card signup-center">
+        <StepHead step="onboarding" title={t('signup.onboarding.title')} text={t('signup.activating.signIn')} />
+        <button className="btn-dark" onClick={() => login('/signup/onboarding')} data-testid="signup-sign-in"><LogIn size={15} /> {t('signup.activating.signInButton')}</button>
+      </div>
+    );
   }
-  if (publicCode) {
+  if (done) {
     return (
       <div className="soft-card signup-center" data-testid="signup-done">
         <span className="signup-icon ok"><Check size={26} /></span>
         <StepHead step="onboarding" title={t('signup.onboarding.doneTitle')} text={t('signup.onboarding.doneText')} />
-        <QrPlaceholder code={publicCode} size={120} />
-        <Link href={`/q/${publicCode}`} className="text-link public-url">/q/{publicCode}</Link>
+        {done.invited && <p className="status-banner amber" data-testid="invited">{t('org.team.invited', { email: done.invited.email })} <b className="temporary-password">{done.invited.temporaryPassword}</b></p>}
         <Link href="/app/dashboard" className="btn-dark" data-testid="signup-open-space">{t('signup.onboarding.open')} <ArrowRight size={15} /></Link>
       </div>
     );
+  }
+  if (sites.error) return <ErrorNote error={sites.error} />;
+  if (!sites.data) return <p className="muted">{t('common.loading')}</p>;
+  // while the wizard itself creates the first site, the reload must not show "already done"
+  if (sites.data.length > 0 && !busy) {
+    return <div className="soft-card signup-center"><StepHead step="onboarding" title={t('signup.onboarding.already')} /><Link href="/app/dashboard" className="btn-dark">{t('signup.onboarding.open')} <ArrowRight size={15} /></Link></div>;
   }
   const next = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (part < 2) { setPart(part + 1); return; }
     setBusy(true); setError(null);
-    api.onboarding(values).then(r => setPublicCode(r.publicCode)).catch(setError).finally(() => setBusy(false));
+    api.onboarding(values).then(setDone).catch(setError).finally(() => setBusy(false));
   };
   const parts: TKey[] = ['signup.onboarding.part1', 'signup.onboarding.part2', 'signup.onboarding.part3'];
   return (
@@ -280,12 +325,12 @@ function OnboardingStep({ draft }: { draft: SignupDraft }) {
       <div className="wizard-tabs">{parts.map((key, i) => <span key={key} className={i === part ? 'active' : i < part ? 'done' : ''}>{i + 1}. {t(key)}</span>)}</div>
       <form className="soft-card signup-form" onSubmit={next}>
         {part === 0 && <>
-          <label>{t('signup.onboarding.siteName')}<input required maxLength={60} {...field('siteName')} /></label>
-          <label>{t('org.sites.city')}<input required maxLength={60} {...field('city')} /></label>
-          <label>{t('org.sites.address')}<input required maxLength={120} {...field('address')} /></label>
+          <label>{t('signup.onboarding.siteName')}<input required maxLength={120} {...field('siteName')} /></label>
+          <label>{t('org.sites.city')}<input required maxLength={80} {...field('city')} /></label>
+          <label>{t('org.sites.address')}<input required maxLength={200} {...field('address')} /></label>
         </>}
         {part === 1 && <>
-          <label>{t('signup.onboarding.queueName')}<input required maxLength={60} placeholder={t('signup.onboarding.queuePlaceholder')} {...field('queueName')} /></label>
+          <label>{t('signup.onboarding.queueName')}<input required maxLength={80} placeholder={t('signup.onboarding.queuePlaceholder')} {...field('queueName')} /></label>
           <label>{t('org.queues.prefix')}<input required pattern="[A-Za-z0-9]{1,4}" {...field('prefix')} /></label>
         </>}
         {part === 2 && <>

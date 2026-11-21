@@ -278,3 +278,10 @@ small.cell-sub.inline-sub { display: inline; margin: 0 4px 0 0; }
   .client-app .ticket-number-area > div:first-child > small,
   .client-app .ticket-number-area > div:first-child > span { font-size: 12px; }
 }
+
+/* ---- step 2A: simulated inbox of the signup, temporary password of an invitation ---- */
+.simulated-inbox { display: grid; gap: 10px; width: 100%; max-width: 460px; margin: 8px auto 0; text-align: left; }
+.simulated-inbox .label { display: flex; align-items: center; gap: 8px; }
+.inbox-message { display: grid; gap: 6px; padding: 14px; border: 1px dashed rgba(0, 0, 0, .18); border-radius: 14px; background: rgba(255, 255, 255, .7); }
+.inbox-message small { color: #6b7280; }
+.temporary-password { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; user-select: all; word-break: break-all; }

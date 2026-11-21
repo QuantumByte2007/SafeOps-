@@ -57,11 +57,22 @@ public class KeycloakIdentityProvider implements IdentityProvider {
         return new Invitation(subject, temporary);
     }
 
+    /** "Salma El Amrani" -> {"Salma", "El Amrani"}; a single word is used for both. */
+    static String[] names(String displayName) {
+        String clean = displayName == null ? "" : displayName.trim().replaceAll("\\s+", " ");
+        int space = clean.indexOf(' ');
+        return space < 0 ? new String[]{clean, clean} : new String[]{clean.substring(0, space), clean.substring(space + 1)};
+    }
+
     private String create(String email, String displayName, Map<String, Object> credential, List<String> requiredActions) {
         Map<String, Object> user = new LinkedHashMap<>();
         user.put("username", email);
         user.put("email", email);
-        user.put("firstName", displayName);
+        // Keycloak's default user profile requires both names: without the last name, the first
+        // sign-in stops on an "Update Account Information" form
+        String[] names = names(displayName);
+        user.put("firstName", names[0]);
+        user.put("lastName", names[1]);
         user.put("enabled", true);
         user.put("emailVerified", false);
         user.put("credentials", List.of(credential));

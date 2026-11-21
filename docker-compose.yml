@@ -35,7 +35,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 40
-      start_period: 20s
+      # the first start builds Keycloak's optimized image (minutes on a loaded machine)
+      start_period: 300s
 
   keycloak-init:
     image: quay.io/keycloak/keycloak:26.7.5
@@ -113,7 +114,8 @@ services:
       # shared with the api-gateway: only requests it signed are served
       TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
       KEYCLOAK_INTERNAL_URL: http://keycloak:8080
-      PLATFORM_PUBLIC_URL: http://localhost:${FRONTEND_DEV_PORT}
+      # links in the (simulated) e-mails point to the web app served by the frontend container
+      PLATFORM_PUBLIC_URL: http://localhost:${FRONTEND_PORT}
       SPRING_CONFIG_IMPORT: optional:file:/bootstrap/platform.properties
     volumes:
       - platform-secrets:/bootstrap:ro

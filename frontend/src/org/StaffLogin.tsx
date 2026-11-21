@@ -1,9 +1,10 @@
 import { Link } from 'wouter';
 import { ArrowLeft, ArrowRight, LockKeyhole } from 'lucide-react';
 import { useT } from '../i18n';
-import { Brand, PrototypeTag } from '../shared/ui';
+import { Brand } from '../shared/ui';
+import { login } from '../auth';
 
-/** Staff sign-in. PROTOTYPE: there is no real login yet; the role comes from the scenario panel. */
+/** Staff sign-in: the Keycloak page (one realm). The organization and role come from the platform. */
 export function StaffLogin() {
   const t = useT();
   return (
@@ -20,8 +21,7 @@ export function StaffLogin() {
           <div className="label">{t('org.eyebrow')}</div>
           <h2>{t('login.title')}</h2>
           <p className="muted">{t('login.text')}</p>
-          <p className="proto-note"><PrototypeTag /> {t('login.proto')}</p>
-          <Link href="/app/dashboard" className="btn-dark form-submit" data-testid="button-login">{t('login.enter')} <ArrowRight size={16} /></Link>
+          <button className="btn-dark form-submit" onClick={() => login('/app/dashboard')} data-testid="button-login">{t('login.enter')} <ArrowRight size={16} /></button>
           <div className="auth-signup">{t('login.noAccount')} <Link href="/signup">{t('login.signup')}</Link></div>
         </div>
       </section>

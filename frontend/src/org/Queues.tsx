@@ -36,11 +36,11 @@ export function QueuesPage() {
       <div className="sites-grid">
         {(queues.data ?? []).map(q => (
           <article className="queue-admin-card soft-card" key={q.id}>
-            <div className="queue-admin-head"><QrPlaceholder code={q.publicCode} size={64} /><Pill tone={q.open ? 'green' : 'amber'}>{t(q.open ? 'org.queues.open' : 'org.queues.closed')}</Pill></div>
+            <div className="queue-admin-head">{q.publicCode ? <QrPlaceholder code={q.publicCode} size={64} /> : <span />}<Pill tone={q.open ? 'green' : 'amber'}>{t(q.open ? 'org.queues.open' : 'org.queues.closed')}</Pill></div>
             <h2>{q.name}</h2>
             <p>{t('org.queues.prefixLine', { prefix: q.prefix, counter: q.counter })}</p>
             <div className="queue-admin-foot"><span><Users size={15} /> {t('org.queues.waiting', { n: q.waiting })}</span><span><Clock3 size={15} /> {t('common.minutes', { n: q.estimatedWaitMinutes })}</span></div>
-            <Link href={`/q/${q.publicCode}`} className="text-link public-url"><ExternalLink size={14} /> /q/{q.publicCode}</Link>
+            {q.publicCode && <Link href={`/q/${q.publicCode}`} className="text-link public-url"><ExternalLink size={14} /> /q/{q.publicCode}</Link>}
             <div className="drawer-actions"><button className="text-link" onClick={() => { setFormError(null); setEditing(q); }}>{t('common.edit')}</button><button className="outline-action" onClick={() => setToDelete(q)}>{t('common.delete')}</button></div>
           </article>
         ))}

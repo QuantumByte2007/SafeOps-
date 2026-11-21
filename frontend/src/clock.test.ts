@@ -8,7 +8,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api } from './api';
+import { prototypeStore as api } from './api';
+import * as memory from './api-memory';
 import { TIME_ZONE, addDays, casablancaTime, dayOf, daysInMonth, firstOfNextMonth, today } from './clock';
 import { at, ok } from './test-helpers';
 
@@ -57,10 +58,11 @@ describe('due dates use the Casablanca date', () => {
   it('the first-month prorata counts from the Casablanca date', async () => {
     at(CROSSING);
     await ok(api.prototype.reset());
-    await ok(api.signupChoose('clinic', 'PRO'));
-    await ok(api.signupAccount('Test', 'Admin', 'admin@example.com'));
-    await ok(api.signupVerifyEmail());
-    const c = await ok(api.checkout());
+    // the real signup computes it on the server (platform-service SignupTest); this is the prototype store's copy
+    await ok(memory.call(() => memory.signupChoose('clinic', 'PRO')));
+    await ok(memory.call(() => memory.signupAccount('Test', 'Admin', 'admin@example.com')));
+    await ok(memory.call(memory.signupVerifyEmail));
+    const c = await ok(memory.call(memory.checkout));
     expect(c).toMatchObject({ periodStart: '2026-12-01', periodEnd: '2026-12-31', days: 31, daysInMonth: 31, nextFullPayment: '2027-01-01' });
   });
 });

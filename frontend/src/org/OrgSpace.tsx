@@ -5,12 +5,13 @@
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
-import { TriangleAlert, ArrowLeft, Building2, CalendarDays, ChevronDown, ChevronRight, History, LayoutDashboard, List, Lock, Ticket, Users, Zap, type LucideIcon } from 'lucide-react';
-import { api, type ModuleCode, type Plan, type Role, type Session, type Site } from '../api';
+import { TriangleAlert, ArrowLeft, Building2, CalendarDays, ChevronDown, ChevronRight, History, LayoutDashboard, List, Lock, LogOut, Ticket, Users, Zap, type LucideIcon } from 'lucide-react';
+import { ApiError, api, type ModuleCode, type Plan, type Role, type Session, type Site } from '../api';
+import { login, logout } from '../auth';
 import { VocabularyProvider, errorText, formatDay, formatToday, useT, type TKey } from '../i18n';
 import { addDays } from '../clock';
 import { useApi } from '../shared/use-api';
-import { Brand, LockedBadge, PrototypeTag, lowestPlanWith, planName } from '../shared/ui';
+import { Brand, LockedBadge, lowestPlanWith, planName } from '../shared/ui';
 import { DashboardPage } from './Dashboard';
 import { CounterPage } from './Counter';
 import { AppointmentsPage } from './Appointments';
@@ -47,8 +48,21 @@ export const hasModule = (session: Session, module: ModuleCode) => session.plan.
 
 export function OrgSpace({ page }: { page: string }) {
   const session = useApi(() => api.session(), []);
+  if (session.error) return <SessionProblem error={session.error} page={page} />;
   if (!session.data) return <Screen eyebrowKey="org.eyebrow" titleKey="common.loading" />;
   return <VocabularyProvider type={session.data.org.type}><Gate session={session.data} page={page} /></VocabularyProvider>;
+}
+
+/** Not signed in, no organization, or the backend cannot be reached. */
+function SessionProblem({ error, page }: { error: unknown; page: string }) {
+  const code = error instanceof ApiError ? error.code : null;
+  if (code === 'UNAUTHENTICATED') {
+    return <Screen eyebrowKey="org.eyebrow" titleKey="org.gate.signIn.title" textKey="org.gate.signIn.text" action={['org.gate.signIn.action', () => login(`/app/${page}`)]} />;
+  }
+  if (code === 'NO_ORGANIZATION') {
+    return <Screen eyebrowKey="org.eyebrow" titleKey="org.gate.noOrganization.title" textKey="org.gate.noOrganization.text" action={['org.signOut', logout]} />;
+  }
+  return <Screen eyebrowKey="org.eyebrow" titleKey="org.gate.unavailable.title" textKey="org.gate.unavailable.text" />;
 }
 
 function Gate({ session, page }: { session: Session; page: string }) {
@@ -76,7 +90,7 @@ function Loaded({ session, page }: { session: Session; page: string }) {
 }
 
 /** Full-page message used by the gates. */
-export function Screen({ eyebrowKey, titleKey, textKey, link }: { eyebrowKey: TKey; titleKey: TKey; textKey?: TKey; link?: [string, TKey] }) {
+export function Screen({ eyebrowKey, titleKey, textKey, link, action }: { eyebrowKey: TKey; titleKey: TKey; textKey?: TKey; link?: [string, TKey]; action?: [TKey, () => void] }) {
   const t = useT();
   return (
     <main className="decisions-page landing-bg" data-testid="access-screen">
@@ -86,7 +100,7 @@ export function Screen({ eyebrowKey, titleKey, textKey, link }: { eyebrowKey: TK
         <h1>{t(titleKey)}</h1>
         {textKey && <p className="muted">{t(textKey)}</p>}
         {link && <Link href={link[0]} className="btn-dark">{t(link[1])}</Link>}
-        <p className="muted proto-note"><PrototypeTag /> {t('proto.useSwitcher')}</p>
+        {action && <button className="btn-dark" onClick={action[1]} data-testid="screen-action">{t(action[0])}</button>}
       </section>
     </main>
   );
@@ -144,7 +158,7 @@ function Shell({ page }: { page: string }) {
       <main className="tenant-main">
         <header className="tenant-topbar">
           <div className="crumb"><span>{site?.name ?? session.org.name}</span><ChevronRight size={14} /><b>{title}</b></div>
-          <div className="topbar-right"><PrototypeTag /><span className="today-label">{formatToday()}</span><span className="tenant-profile">{session.user.initials}</span></div>
+          <div className="topbar-right"><span className="today-label">{formatToday()}</span><span className="tenant-profile">{session.user.initials}</span><button className="icon-button" onClick={logout} aria-label={t('org.signOut')} title={t('org.signOut')} data-testid="sign-out"><LogOut size={16} /></button></div>
         </header>
         <section className="tenant-content">
           <StatusBanner />

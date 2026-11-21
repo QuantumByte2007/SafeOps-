@@ -1,111 +1,123 @@
 # Tiko
 
-Tiko is a local development stack for queues, appointments, and profile notifications. All
-business APIs are authenticated at the gateway; backend services accept the gateway's verified
-`X-Auth-*` headers and are not published to the host in the default configuration.
+Tiko is a multi-organization queue and appointment platform. An organization (a clinic, an
+agency, a counter) signs up, pays, and runs its sites, team and queues. Every business call goes
+through the api-gateway; no service trusts an `X-Auth-*` header that the gateway did not sign.
 
 ```text
-                         ┌────────────── edge network ────────────────┐
-browser ──► frontend :3000 ──/api──► api-gateway :8888                │
-   │                                    │                             │
-   │                                    ├── queue-service :8081 ─────┐│
-   │                                    ├── appointment-service :8082┤│
-   │                                    ├── profile-notification :8083│
-   │                                    └── staff-admin :8084 ────────┘│
-   │                                                                  │
-   └──────────────► Keycloak :8080 ◄─────────────────────────────────┘
-                                        backend network
-                                                   │
-                                           PostgreSQL :5432
-                                      ┌────────────┼─────────────┐
-                                      tiko     appointments    profiles
+                         ┌──────────────── edge network ─────────────────┐
+browser ──► frontend :3000 ──/api──► api-gateway :8888                   │
+   │                                    │  verifies the token, asks the   │
+   │                                    │  platform for the membership,   │
+   │                                    │  signs the caller context       │
+   │                                    ├── platform-service :8085 ──────┐│
+   │                                    ├── queue-service :8081 ─────────┤│
+   │                                    └── appointment-service :8082 ───┘│
+   └──────────────► Keycloak :8080 ◄──────────────────────────────────────┘
+                                         backend network
+                                                │
+                                        PostgreSQL :5432
+                                 ┌──────────────┼───────────────┐
+                              platform        queue         appointments
 ```
 
-The browser uses Keycloak Authorization Code + PKCE. The gateway validates tokens and forwards
-the identity headers to backend services. The shared PostgreSQL container creates separate
-databases and login roles for the queue, appointment, and profile-notification services.
+- **Keycloak** (one realm `tiko`, self-registration off) only says who the user is. Accounts are
+  created by platform-service (signup, staff invitations).
+- **platform-service** owns organizations, sites and memberships (role + explicit sites per
+  user and organization), the plan table, signup and e-mail verification.
+- **api-gateway** strips every incoming `X-Auth-*` header, verifies the bearer token, resolves the
+  caller's organization, role and sites from platform-service, and forwards them signed
+  (HMAC-SHA256 over the context, method, path and time; 30 s validity).
+- **Isolation is central**: every service verifies the signature (shared `backend/tiko-context`
+  library) and sets the caller's organization, role and sites on each database connection;
+  PostgreSQL row-level security (FORCE, non-superuser roles) filters every query. No query
+  carries its own organization check. An endpoint-discovery test per service attacks every
+  endpoint across organizations and sites, and fails the build when an endpoint has no case.
 
-`staff-admin` (agent invitations and team listing) is internal only: it publishes no host port,
-re-validates every token itself instead of trusting `X-Auth-*`, and reaches Keycloak's admin API
-through a dedicated service-account client restricted to `view-realm`, `view-users`, and
-`manage-users`.
+## Run locally (one command)
 
-> Note: For legacy skeleton modules (`eureka-server`, `config-service`) and repository hygiene guidelines, see [docs/legacy-and-hygiene.md](docs/legacy-and-hygiene.md).
+Windows (PowerShell):
 
-## Run locally
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1
+```
 
-1. Copy `.env.example` to `.env` and replace every `replace-with-...` value with a unique
-   development credential.
-2. Start the stack:
-
-   ```sh
-   docker compose up --build
-   ```
-
-3. Open http://localhost:3000. The Keycloak console is at http://localhost:8080/admin; its
-   credentials are `KC_ADMIN` and `KC_ADMIN_PASSWORD` from `.env`. Test accounts are `client`,
-   `agent`, and `admin`; their passwords are the corresponding `TIKO_*_PASSWORD` values.
-
-Only the frontend, gateway, and Keycloak are published by default, bound to loopback. PostgreSQL
-and business-service ports are internal to the backend network. To publish those ports for local
-debugging, use the additional override file:
+Linux, macOS, Git Bash:
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.debug.yml up --build
+scripts/start.sh
 ```
 
-The debug ports are loopback-only and configured by the `*_DEBUG_PORT` variables in `.env`.
-`docker compose down` stops the stack. `docker compose down -v` also deletes Keycloak, PostgreSQL,
-and gateway-secret volumes.
+The script creates `.env` from `.env.example` (or completes it): missing keys are added and
+`replace-with-...` placeholders get random secrets; a value you set is never changed and no
+secret is printed. Then it runs `docker compose up -d --build --wait`. Add `-Fresh` / `--fresh`
+to delete this stack's containers and data volumes first.
 
-PostgreSQL's `db/init.sh` runs only when the data volume is initialized for the first time. If
-database names, users, or passwords change later, update the existing database roles manually or
-remove the PostgreSQL volume and recreate it; removing that volume deletes all service data.
+The system starts **empty**: no organization, no user, no ticket. Open
+http://localhost:3000/signup to create the first organization and its administrator. The
+Keycloak console is at http://localhost:8080/admin (`KC_ADMIN` / `KC_ADMIN_PASSWORD` from `.env`).
 
-## API
+Ports are set in `.env` (`FRONTEND_PORT`, `GATEWAY_PORT`, `KEYCLOAK_PORT`), or for one run in the
+shell, which wins over `.env`. Only those three are published, on loopback; PostgreSQL and the
+services stay on the backend network (`docker-compose.debug.yml` publishes them for debugging).
 
-All API paths below are served by the gateway and require a valid bearer token. Client routes are
-owner-scoped; staff-only routes require the `agent` or `admin` realm role.
+Smoke test of the running stack (empty start, forged headers refused through the gateway and
+straight at each service, signup through the gateway):
 
-| Method | Path | Access |
+```sh
+bash scripts/smoke.sh            # on a fresh stack
+bash scripts/smoke.sh --not-fresh
+```
+
+### Simulated for now
+
+- **E-mail**: messages are stored in the platform's `email_outbox`; the signup screen shows its own
+  messages (`platform.email.simulated`, on by default). A real sender replaces `OutboxEmailSender`
+  behind the `EmailSender` interface.
+- **Payment**: no payment provider is connected. `POST /api/platform/signup/{id}/simulated-payment`
+  activates the organization (`platform.payments.simulated`, 404 when off).
+- **Customer pages** (QR code, ticket, booking) and the **platform console** still run on the
+  in-memory prototype store in the browser and are labelled PROTOTYPE (step 2B).
+
+## API (through the gateway)
+
+| Method | Path | Who |
 |---|---|---|
-| GET | `/api/establishments`, `/api/establishments/{id}` | Any authenticated user |
-| POST | `/api/tickets` | Any authenticated user |
-| GET | `/api/tickets/me`, `/api/tickets/{id}` | Ticket owner |
-| POST | `/api/tickets/{id}/cancel` | Ticket owner |
-| GET | `/api/queues/{id}/counter` | Agent / admin |
-| POST | `/api/queues/{id}/call-next` | Agent / admin |
-| POST | `/api/tickets/{id}/served`, `/api/tickets/{id}/no-show` | Agent / admin |
-| POST | `/api/appointments` | Any authenticated user |
-| GET | `/api/appointments/me`, `/api/appointments/{id}` | Appointment owner |
-| POST | `/api/appointments/{id}/cancel` | Appointment owner |
-| GET | `/api/appointments?establishmentId=...` | Agent / admin |
-| POST | `/api/appointments/{id}/complete`, `/api/appointments/{id}/no-show` | Agent / admin |
-| GET / PUT | `/api/profile/preferences` | Current user |
-| GET | `/api/notifications` | Current user |
-| POST | `/api/notifications/{id}/read` | Notification owner |
-| POST | `/api/notifications` | Agent / admin |
+| GET | `/api/platform/plans` | public |
+| POST | `/api/platform/signup` | public: organization (PENDING_PAYMENT) + first ORG_ADMIN |
+| POST | `/api/platform/signup/verify` | public, one-time e-mail token |
+| GET | `/api/platform/signup/{id}`, `/{id}/emails` | the unfinished signup (`X-Signup-Token`) |
+| POST | `/api/platform/signup/{id}/simulated-payment` | the unfinished signup (`X-Signup-Token`) |
+| GET | `/api/platform/me` | any member |
+| GET | `/api/platform/sites` | any member (their own sites) |
+| POST / PUT | `/api/platform/sites`, `/sites/{id}` | ORG_ADMIN (plan site limit, branding module) |
+| GET | `/api/platform/staff` | MANAGER (own sites), ORG_ADMIN |
+| POST | `/api/platform/staff` | ORG_ADMIN: invitation with a temporary password |
+| PUT | `/api/platform/staff/{id}/active` | ORG_ADMIN (one active ORG_ADMIN always kept) |
+| GET / POST | `/api/queues?siteId=`, `/api/queues` | members of the site / MANAGER, ORG_ADMIN |
+| PUT / DELETE | `/api/queues/{id}` | MANAGER, ORG_ADMIN |
+| GET | `/api/queues/{id}/counter` | members of the site |
+| POST / PUT | `/api/queues/{id}/call-next`, `/api/queues/{id}/status` | members of the site |
+| POST | `/api/tickets/{id}/served`, `/api/tickets/{id}/no-show` | members of the site |
+| GET / PUT | `/api/site-hours/{siteId}` | members of the site / MANAGER, ORG_ADMIN |
+| GET | `/api/appointments?siteId=` | members of the site |
+| POST | `/api/appointments/{id}/complete`, `/{id}/no-show` | members of the site |
 
-The queue, appointment, and profile-notification services use separate PostgreSQL databases.
-They currently use Hibernate `ddl-auto=update` for the MVP; use Flyway-managed migrations before
-production. Notification creation stores notifications; delivery through SMS or email is not
-implemented by this API.
+Errors are `{"code": "...", "status": n}` with a stable code (`PLAN_LIMIT`, `MODULE_LOCKED`,
+`LAST_ADMIN`, `EMAIL_TAKEN`, `ORG_NOT_ACTIVE`, ...). Schemas are owned by Flyway; migrations are
+never edited once released.
 
 ## Keycloak setup
 
 `keycloak/bootstrap.sh` runs in the one-shot `keycloak-init` container after Keycloak is healthy.
-It converges the `tiko` realm, clients, roles, test users, and audience mapper, then writes the
-generated gateway client secret to the `gateway-secrets` volume. The secret is not stored in the
-repository or Compose file. `PROVIDER_SELF_TEST=true` makes the gateway log whether its
-client-credentials token check succeeds.
-
-The bootstrap script is safe to rerun:
+It converges the `tiko` realm (self-registration off, no role, no group, no user), the clients
+`frontend` (public, PKCE S256), `tiko-backend` (the gateway) and `tiko-platform` (platform-service,
+`view-users` + `manage-users` only), and the `tiko-api` audience. It writes each generated client
+secret to the volume of the service that owns it. It is safe to rerun:
 
 ```sh
 docker compose run --rm keycloak-init
 ```
-
-Self-registration is enabled; newly registered users receive the `client` role.
 
 ## Frontend development server
 

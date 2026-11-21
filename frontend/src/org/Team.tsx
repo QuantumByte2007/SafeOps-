@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus, Users } from 'lucide-react';
-import { api, type Role } from '../api';
+import { api, type Invitation, type Role } from '../api';
 import { useT, type TKey } from '../i18n';
 import { useApi } from '../shared/use-api';
 import { ErrorNote, LockedBadge, Modal, Pill, lowestPlanWith } from '../shared/ui';
@@ -17,6 +17,7 @@ export function TeamPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [formError, setFormError] = useState<unknown>(null);
+  const [invited, setInvited] = useState<Invitation | null>(null);
   const isAdmin = session.user.role === 'ORG_ADMIN';
   const managerUnlocked = hasModule(session, 'MANAGER_ROLE');
   const active = (team.data ?? []).filter(m => m.active).length;
@@ -26,12 +27,18 @@ export function TeamPage() {
   const invite = (data: FormData) => {
     setBusy(true); setFormError(null);
     api.inviteStaff({ name: String(data.get('name') ?? ''), email: String(data.get('email') ?? ''), role, siteIds: data.getAll('sites').map(String) })
-      .then(() => setInviting(false)).catch(setFormError).finally(() => setBusy(false));
+      .then(invitation => { setInviting(false); setInvited(invitation); }).catch(setFormError).finally(() => setBusy(false));
   };
 
   return (
     <>
       <ErrorNote error={error ?? team.error} />
+      {invited && (
+        <div className="status-banner amber" role="status" data-testid="invited">
+          <span>{t('org.team.invited', { email: invited.member.email })} <b className="temporary-password">{invited.temporaryPassword}</b></span>
+          <button className="text-link" onClick={() => setInvited(null)}>{t('common.close')}</button>
+        </div>
+      )}
       <PageTools>
         <div className="filter-date"><Users size={15} /> {t('org.team.usage', { used: active, max: max === null ? t('common.unlimited') : max })}</div>
         {isAdmin && <button className="btn-teal" onClick={() => { setFormError(null); setRole('AGENT'); setInviting(true); }}><Plus size={16} /> {t('org.team.invite')}</button>}

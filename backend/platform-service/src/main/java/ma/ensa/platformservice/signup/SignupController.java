@@ -69,6 +69,12 @@ public class SignupController {
         return signups.status(signupId, token);
     }
 
+    /** SIMULATED payment only (404 otherwise). */
+    @PostMapping("/signup/{signupId}/simulated-payment")
+    public SignupStatus simulatedPayment(@PathVariable UUID signupId, @RequestHeader(SIGNUP_TOKEN) String token) {
+        return signups.simulatedPayment(signupId, token);
+    }
+
     /** SIMULATED e-mail only (404 otherwise). */
     @GetMapping("/signup/{signupId}/emails")
     public List<OutboxMessage> emails(@PathVariable UUID signupId, @RequestHeader(SIGNUP_TOKEN) String token) {

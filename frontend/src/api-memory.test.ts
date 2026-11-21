@@ -5,7 +5,7 @@
  * The example organization: plan PRO, 2 sites (s_center, s_maarif), 4 active staff, due 2026-12-01.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { api } from './api';
+import { prototypeStore as api } from './api';
 import { at, ok, refused } from './test-helpers';
 
 beforeEach(async () => {

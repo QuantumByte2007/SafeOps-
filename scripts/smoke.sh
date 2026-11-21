@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Smoke test of the RUNNING stack (after scripts/start.sh or start.ps1). Needs bash, curl, docker.
+#
+#   1. a fresh start is empty: no organization, membership, site, queue, ticket, appointment,
+#      and no user in the Keycloak realm            (skip with --not-fresh on a stack in use)
+#   2. forged X-Auth-* headers are refused: through the gateway, and straight at each service
+#      from inside the backend network (the gateway is bypassed)
+#   3. a signup through the gateway: organization PENDING_PAYMENT, simulated e-mail, verification
+#      link, simulated payment -> ACTIVE; exactly one account appears in Keycloak
+#
+# Exit code 0 only if every check passed. Prints no secret.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+FRESH=1
+[ "${1:-}" = "--not-fresh" ] && FRESH=0
+
+value() { local v="${!1:-}"; [ -n "$v" ] || v="$(grep -E "^$1=" .env | head -n1 | cut -d= -f2-)"; echo "${v:-$2}"; }
+GATEWAY="http://localhost:$(value GATEWAY_PORT 8888)"
+DC="docker compose"
+passed=0; failed=0
+check() { # check <description> <expected> <actual>
+  if [ "$2" = "$3" ]; then echo "  PASS  $1"; passed=$((passed + 1)); else echo "  FAIL  $1 (expected $2, got $3)"; failed=$((failed + 1)); fi
+}
+kc_users() {
+  $DC exec -T keycloak bash -c '/opt/keycloak/bin/kcadm.sh config credentials --config /tmp/kcadm.config --server http://localhost:8080 --realm master --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD" >/dev/null 2>&1 && /opt/keycloak/bin/kcadm.sh get users -r tiko --config /tmp/kcadm.config --fields id 2>/dev/null' \
+    | grep -c '"id"'
+}
+http_code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+# the counts are read as superuser: row-level security does not hide anything from it
+super() { $DC exec -T postgres psql -qtA -U "$(value POSTGRES_SUPERUSER postgres)" -d "$1" -c "$2" 2>/dev/null | tr -d '[:space:]'; }
+
+echo "Tiko smoke test against $GATEWAY"
+
+# ---------------------------------------------------------------- 1. fresh start
+if [ "$FRESH" = 1 ]; then
+  echo "1. a fresh start is empty"
+  platform_db="$(value PLATFORM_DB_NAME platform)"; queue_db="$(value QUEUE_DB_NAME tiko)"; appointments_db="$(value APPOINTMENTS_DB_NAME appointments)"
+  check "no organization"   0 "$(super "$platform_db" 'SELECT count(*) FROM organization')"
+  check "no membership"     0 "$(super "$platform_db" 'SELECT count(*) FROM membership')"
+  check "no site"           0 "$(super "$platform_db" 'SELECT count(*) FROM site')"
+  check "no queue"          0 "$(super "$queue_db" 'SELECT count(*) FROM service_queue')"
+  check "no ticket"         0 "$(super "$queue_db" 'SELECT count(*) FROM ticket')"
+  check "no appointment"    0 "$(super "$appointments_db" 'SELECT count(*) FROM appointment')"
+  check "no Keycloak user in realm tiko" 0 "$(kc_users)"
+else
+  echo "1. (skipped: --not-fresh)"
+fi
+
+# ---------------------------------------------------------------- 2. forged headers
+echo "2. forged X-Auth-* headers are refused"
+FORGED=(-H 'X-Auth-Subject: attacker' -H 'X-Auth-Org-Id: 00000000-0000-0000-0000-000000000001' -H 'X-Auth-Role: ORG_ADMIN'
+        -H 'X-Auth-Site-Ids: s1' -H 'X-Auth-Org-Status: ACTIVE' -H 'X-Auth-Timestamp: 1' -H 'X-Auth-Signature: forged')
+for path in /api/platform/me /api/platform/staff "/api/queues?siteId=s1" "/api/appointments?siteId=s1"; do
+  check "gateway, no token, forged headers: $path" 401 "$(http_code "${FORGED[@]}" "$GATEWAY$path")"
+done
+check "gateway, invalid bearer token" 401 "$(http_code -H 'Authorization: Bearer not-a-token' "${FORGED[@]}" "$GATEWAY/api/platform/me")"
+# straight at the services, from inside the backend network: the gateway is not in the way
+for target in "platform-service:8085/api/platform/me" "queue-service:8081/api/queues?siteId=s1" "appointment-service:8082/api/appointments?siteId=s1"; do
+  status="$($DC exec -T api-gateway sh -c "wget -S -q -O /dev/null --header 'X-Auth-Subject: attacker' --header 'X-Auth-Org-Id: o' --header 'X-Auth-Role: ORG_ADMIN' --header 'X-Auth-Site-Ids: s1' --header 'X-Auth-Signature: forged' --header 'X-Auth-Timestamp: 1' 'http://$target' 2>&1" | grep -oE 'HTTP/[0-9.]+ [0-9]+' | tail -n1 | awk '{print $2}')"
+  check "direct to ${target%%/*}, forged headers" 401 "${status:-none}"
+done
+for service in platform-service:8085 queue-service:8081 appointment-service:8082; do
+  # "docker compose port" prints nothing, or ":0", when the port is not published
+  published="$($DC port "${service%%:*}" "${service##*:}" 2>/dev/null | grep -v '^:0$' || true)"
+  check "${service%%:*} is not published on the host" "none" "${published:-none}"
+done
+
+# ---------------------------------------------------------------- 3. signup through the gateway
+echo "3. signup through the gateway"
+email="smoke-$(date +%s)@example.test"
+created="$(curl -s -X POST "$GATEWAY/api/platform/signup" -H 'Content-Type: application/json' \
+  -d "{\"organizationName\":\"Smoke test\",\"type\":\"clinic\",\"plan\":\"PRO\",\"adminName\":\"Smoke Admin\",\"email\":\"$email\",\"password\":\"Smoke-test-$(date +%s)-pass\"}")"
+json() { echo "$1" | sed -n "s/.*\"$2\":\"\([^\"]*\)\".*/\1/p"; }
+signup_id="$(json "$created" signupId)"; signup_token="$(json "$created" signupToken)"
+check "signup answers PENDING_PAYMENT" PENDING_PAYMENT "$(json "$created" status)"
+emails="$(curl -s "$GATEWAY/api/platform/signup/$signup_id/emails" -H "X-Signup-Token: $signup_token")"
+verification="$(echo "$emails" | grep -oE 'token=[A-Za-z0-9_-]+' | head -n1 | cut -d= -f2)"
+check "the (simulated) e-mail holds a verification link" yes "$([ -n "$verification" ] && echo yes || echo no)"
+check "the signup cannot pay before the e-mail is verified" 409 "$(http_code -X POST "$GATEWAY/api/platform/signup/$signup_id/simulated-payment" -H "X-Signup-Token: $signup_token")"
+check "the verification link works once" 200 "$(http_code -X POST "$GATEWAY/api/platform/signup/verify" -H 'Content-Type: application/json' -d "{\"token\":\"$verification\"}")"
+check "and not twice" 400 "$(http_code -X POST "$GATEWAY/api/platform/signup/verify" -H 'Content-Type: application/json' -d "{\"token\":\"$verification\"}")"
+check "another signup token opens nothing" 404 "$(http_code "$GATEWAY/api/platform/signup/$signup_id" -H 'X-Signup-Token: wrong')"
+paid="$(curl -s -X POST "$GATEWAY/api/platform/signup/$signup_id/simulated-payment" -H "X-Signup-Token: $signup_token")"
+check "the (simulated) payment activates the organization" ACTIVE "$(json "$paid" status)"
+if [ "$FRESH" = 1 ]; then
+  check "exactly one organization now" 1 "$(super "$(value PLATFORM_DB_NAME platform)" 'SELECT count(*) FROM organization')"
+  check "exactly one Keycloak account now" 1 "$(kc_users)"
+fi
+
+echo
+echo "$passed passed, $failed failed"
+[ "$failed" = 0 ]

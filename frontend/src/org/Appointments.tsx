@@ -14,7 +14,6 @@ export function AppointmentsPage() {
   const { site, session, plans } = useOrg();
   const siteId = site!.id;
   const list = useApi(() => api.siteAppointments(siteId), [siteId]);
-  const reminders = useApi(() => api.reminders(), [session.plan.code]);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('ALL');
   const [selected, setSelected] = useState<Appointment | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -27,7 +26,7 @@ export function AppointmentsPage() {
     setError(null);
     (kind === 'complete' ? api.completeAppointment(a.id) : api.noShowAppointment(a.id)).then(() => setSelected(null)).catch(setError);
   };
-  const exportCsv = () => { setError(null); api.exportAppointments(siteId).then(csv => downloadText(`appointments-${site!.shortName}.csv`, csv)).catch(setError); };
+  const exportCsv = () => { setError(null); api.exportAppointments(siteId, exportUnlocked).then(csv => downloadText(`appointments-${site!.shortName}.csv`, csv)).catch(setError); };
 
   return (
     <>
@@ -45,7 +44,7 @@ export function AppointmentsPage() {
             {rows.length ? rows.map(a => (
               <tr key={a.id} onClick={() => setSelected(a)} className="clickable-row">
                 <td className="table-time">{formatDate(a.startsAt, 'short')} · {formatTime(a.startsAt)}</td>
-                <td><span className="table-avatar">{a.customerName.slice(0, 2).toUpperCase()}</span>{a.customerName}<small className="cell-sub">{a.email}</small></td>
+                <td>{a.customerName ? <><span className="table-avatar">{a.customerName.slice(0, 2).toUpperCase()}</span>{a.customerName}<small className="cell-sub">{a.email}</small></> : '—'}</td>
                 <td>{a.reason}<small className="cell-sub">{a.queueName}</small></td>
                 <td><Pill tone={TONES[a.status]}>{t(`appointment.status.${a.status}` as TKey)}</Pill></td>
               </tr>
@@ -56,9 +55,8 @@ export function AppointmentsPage() {
       <section className="settings-card soft-card reminder-card">
         <div className="setting-row">
           <span><b>{t('org.appointments.remindersTitle')}</b><small>{t('org.appointments.remindersText')}</small></span>
-          {reminders.data?.available
-            ? <button type="button" aria-pressed={reminders.data.enabled} disabled={role !== 'ORG_ADMIN'} onClick={() => api.setReminders(!reminders.data!.enabled).catch(setError)} className={`switch ${reminders.data.enabled ? 'on' : ''}`}><i /></button>
-            : <LockedBadge plan={lowestPlanWith('REMINDERS', plans)} />}
+          {/* reminders are not offered by the backend yet (step 2B) */}
+          {hasModule(session, 'REMINDERS') ? <Pill tone="gray">{t('notConnected.tag')}</Pill> : <LockedBadge plan={lowestPlanWith('REMINDERS', plans)} />}
         </div>
         <div className="setting-row"><span><b>{t('module.SMS')}</b><small>{t('org.appointments.smsText')}</small></span><LockedBadge plan={null} /></div>
       </section>
@@ -67,7 +65,7 @@ export function AppointmentsPage() {
           <aside className="detail-drawer" onClick={e => e.stopPropagation()}>
             <div className="drawer-top"><div className="label">{t('org.appointments.drawer')}</div><button className="icon-button" onClick={() => setSelected(null)} aria-label={t('common.close')}><X size={17} /></button></div>
             <Pill tone={TONES[selected.status]}>{t(`appointment.status.${selected.status}` as TKey)}</Pill>
-            <h2>{selected.customerName}</h2>
+            <h2>{selected.customerName || '—'}</h2>
             <p>{selected.reason} · {selected.queueName}</p>
             <div className="drawer-fact"><CalendarDays size={16} /> {formatDate(selected.startsAt)} · {formatTime(selected.startsAt)}</div>
             <div className="drawer-fact">{selected.email}</div>
