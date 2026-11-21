@@ -1,7 +1,8 @@
 # Tiko development stack. Copy .env.example to .env and replace all credential placeholders.
 # Internal databases and backend services are never published to the host by default.
 
-name: tiko
+# Not "tiko": that name belongs to an older stack that may still run on the same machine.
+name: tiko-v2
 
 services:
   keycloak:
@@ -85,6 +86,9 @@ services:
       PROFILES_DB_NAME: ${PROFILES_DB_NAME}
       PROFILES_DB_USER: ${PROFILES_DB_USER}
       PROFILES_DB_PASSWORD: ${PROFILES_DB_PASSWORD}
+      PLATFORM_DB_NAME: ${PLATFORM_DB_NAME}
+      PLATFORM_DB_USER: ${PLATFORM_DB_USER}
+      PLATFORM_DB_PASSWORD: ${PLATFORM_DB_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./db/init.sh:/docker-entrypoint-initdb.d/10-init-databases.sh:ro
@@ -105,6 +109,27 @@ services:
       timeout: 3s
       retries: 20
       start_period: 10s
+
+  platform-service:
+    build: ./backend/platform-service
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${PLATFORM_DB_NAME}"
+      SPRING_DATASOURCE_USERNAME: ${PLATFORM_DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${PLATFORM_DB_PASSWORD}
+    # internal only: no published port, reachable through the gateway
+    tmpfs:
+      - /tmp
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 0.75
+    restart: unless-stopped
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   queue-service:
     build: ./backend/queue-service
