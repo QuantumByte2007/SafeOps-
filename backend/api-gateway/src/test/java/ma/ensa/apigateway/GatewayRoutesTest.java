@@ -31,6 +31,9 @@ class GatewayRoutesTest {
             "/api/platform/staff",
             "/api/platform/webhooks/stripe",
             "/api/platform/payments/fake/complete",
+            "/api/public/queues/k7p2xqmm4h2a",
+            "/api/public/queues/k7p2xqmm4h2a/tickets",
+            "/api/public/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f",
             "/api/queues",
             "/api/queues/1",
             "/api/queues/1/counter",
@@ -97,7 +100,7 @@ class GatewayRoutesTest {
             publicPaths.add(properties.getProperty("provider.jwt.public-paths[" + i + "]"));
         }
         assertEquals(List.of("/actuator/**", "/auth/keys", "/api/platform/plans", "/api/platform/signup", "/api/platform/signup/**",
-                "/api/platform/webhooks/**", "/api/platform/payments/fake/**"), publicPaths);
+                "/api/platform/webhooks/**", "/api/platform/payments/fake/**", "/api/public/queues/**", "/api/public/tickets/**"), publicPaths);
     }
 
     @Test
@@ -113,13 +116,14 @@ class GatewayRoutesTest {
 
     @Test
     void routesGoToTheExpectedServices() {
-        assertEquals(Set.of("appointment-service", "platform-service", "queue-tickets", "queue-queues", "queue-site-hours"),
+        assertEquals(Set.of("appointment-service", "platform-service", "queue-tickets", "queue-queues", "queue-site-hours", "queue-public"),
                 uriByRoute.keySet());
         assertTrue(uriByRoute.get("appointment-service").contains("APPOINTMENT_SERVICE_URL"));
         assertTrue(uriByRoute.get("platform-service").contains("PLATFORM_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-tickets").contains("QUEUE_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-queues").contains("QUEUE_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-site-hours").contains("QUEUE_SERVICE_URL"));
+        assertTrue(uriByRoute.get("queue-public").contains("QUEUE_SERVICE_URL"));
     }
 
     /** Services that do not verify the signed context must not be reachable, nor backend-only paths. */

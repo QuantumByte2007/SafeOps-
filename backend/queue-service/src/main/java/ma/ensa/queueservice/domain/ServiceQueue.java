@@ -39,6 +39,10 @@ public class ServiceQueue {
     @Column(name = "is_open", nullable = false)
     private boolean open = true;
 
+    /** What the QR code carries: random, never the organization or the site. */
+    @Column(name = "public_code", length = 32, nullable = false, unique = true, updatable = false)
+    private String publicCode;
+
     protected ServiceQueue() {
     }
 
@@ -50,6 +54,18 @@ public class ServiceQueue {
         this.prefix = prefix;
         this.avgServiceMinutes = avgServiceMinutes;
         this.counter = counter;
+        this.publicCode = newPublicCode();
+    }
+
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+    private static final char[] ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789".toCharArray();
+
+    static String newPublicCode() {
+        char[] code = new char[12];
+        for (int i = 0; i < code.length; i++) {
+            code[i] = ALPHABET[RANDOM.nextInt(ALPHABET.length)];
+        }
+        return new String(code);
     }
 
     public int nextNumber() {
@@ -78,4 +94,5 @@ public class ServiceQueue {
     public String getPrefix() { return prefix; }
     public int getAvgServiceMinutes() { return avgServiceMinutes; }
     public String getCounter() { return counter; }
+    public String getPublicCode() { return publicCode; }
 }

@@ -79,6 +79,18 @@ public class TenantContextAutoConfiguration {
         return new TenantDatabase(dataSource);
     }
 
+    /**
+     * The REAL organization status, asked from platform-service (tiko.platform.url) when a ticket or
+     * an appointment is created. Absent when no platform URL is configured.
+     */
+    @Bean
+    @ConditionalOnProperty(name = "tiko.platform.url")
+    @ConditionalOnMissingBean(OrganizationStanding.Source.class)
+    OrganizationStanding.Source organizationStandingSource(ContextSigner signer, @Value("${tiko.platform.url}") String platformUrl,
+                                                          @Value("${spring.application.name:service}") String serviceName) {
+        return new HttpOrganizationStandingSource(signer, platformUrl, serviceName);
+    }
+
     @Bean
     TenantAccessAdvice tenantAccessAdvice() {
         return new TenantAccessAdvice();

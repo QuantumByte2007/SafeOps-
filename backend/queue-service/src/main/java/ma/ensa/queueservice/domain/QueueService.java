@@ -198,7 +198,7 @@ public class QueueService {
     private QueueView toView(ServiceQueue q) {
         long waiting = tickets.countByQueueIdAndStatus(q.getId(), TicketStatus.WAITING);
         return new QueueView(q.getId(), q.getSiteId(), q.getName(), q.getPrefix(), q.getCounter(), q.getAvgServiceMinutes(),
-                waiting, waiting * q.getAvgServiceMinutes(), q.isOpen());
+                waiting, waiting * q.getAvgServiceMinutes(), q.isOpen(), q.getPublicCode());
     }
 
     private TicketView toView(Ticket t) {

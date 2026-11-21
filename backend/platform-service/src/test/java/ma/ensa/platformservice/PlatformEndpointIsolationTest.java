@@ -57,7 +57,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
      */
     static final Set<String> PUBLIC = Set.of("GET /api/platform/plans", "POST /api/platform/signup", "POST /api/platform/signup/verify",
             "POST /api/platform/webhooks/{provider}", "POST /api/platform/payments/fake/complete");
-    static final Set<String> SERVICE = Set.of("GET /internal/context");
+    static final Set<String> SERVICE = Set.of("GET /internal/context", "GET /internal/organizations/{organizationId}/standing");
 
     /** The provider's API: SUPER_ADMIN / SUPPORT only, never a member of an organization (ProviderTest covers it in depth). */
     static final Map<String, Function<Org, MockHttpServletRequestBuilder>> PROVIDER_CASES = Map.of(
@@ -239,9 +239,20 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
     @Test
     void serviceEndpointsRefuseMembers() throws Exception {
         for (String endpoint : SERVICE) {
-            mvc.perform(get(endpoint.substring(4)).param("subject", B.subject(B.admin())).with(signedAs(A.adminContext())))
-                    .andExpect(r -> assertThat(r.getResponse().getStatus()).as(endpoint).isEqualTo(403));
+            String path = endpoint.substring(4).replace("{organizationId}", B.id().toString());
+            MvcResult result = mvc.perform(get(path).param("subject", B.subject(B.admin())).param("site", B.site1().toString())
+                    .with(signedAs(A.adminContext()))).andReturn();
+            assertThat(result.getResponse().getStatus()).as(endpoint).isEqualTo(403);
+            assertThat(result.getResponse().getContentAsString()).doesNotContain("ACTIVE");
         }
+        // the services' own question: the REAL status of now, and whether the site takes new work
+        String standing = mvc.perform(get("/internal/organizations/" + B.id() + "/standing").param("site", B.site1().toString())
+                .with(signedAs(TenantContext.service("queue-service")))).andReturn().getResponse().getContentAsString();
+        assertThat(standing).contains("\"status\":\"ACTIVE\"").contains("\"siteKnown\":true").contains("\"siteReadOnly\":false");
+        // a site of another organization is not "known" for B
+        String foreign = mvc.perform(get("/internal/organizations/" + B.id() + "/standing").param("site", A.site1().toString())
+                .with(signedAs(TenantContext.service("queue-service")))).andReturn().getResponse().getContentAsString();
+        assertThat(foreign).contains("\"siteKnown\":false");
     }
 
     @Test
@@ -262,6 +273,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
         List<MockHttpServletRequestBuilder> requests = new ArrayList<>();
         TENANT_CASES.values().forEach(c -> requests.add(c.apply(new Target(B, B.site1(), B.agent1()))));
         requests.add(get("/internal/context").param("subject", B.subject(B.admin())));
+        requests.add(get("/internal/organizations/" + B.id() + "/standing").param("site", B.site1().toString()));
         PROVIDER_CASES.values().forEach(c -> requests.add(c.apply(B)));
         for (MockHttpServletRequestBuilder request : requests) {
             for (RequestPostProcessor forged : List.of(unsigned, wrongKey)) {

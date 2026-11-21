@@ -20,7 +20,22 @@ public final class Views {
     }
 
     public record QueueView(Long id, String siteId, String name, String prefix, String counter, int avgServiceMinutes,
-                            long waiting, long estimatedWaitMinutes, boolean open) {
+                            long waiting, long estimatedWaitMinutes, boolean open, String publicCode) {
+    }
+
+    /**
+     * What a customer sees of a queue (QR code page). "available" is false whenever the queue
+     * cannot take tickets for a reason the customer does not need to know (never billing).
+     */
+    public record PublicQueueView(String code, boolean available, String queueName, boolean open, long waiting, long estimatedWaitMinutes) {
+    }
+
+    /** What a customer sees of their ticket. readOnly: it can be followed, not changed. */
+    public record PublicTicketView(UUID id, String code, TicketStatus status, String queueName, String counter, long position,
+                                   long estimatedWaitMinutes, Instant createdAt, Instant calledAt, boolean readOnly) {
+    }
+
+    public record TakeTicketRequest(@Size(max = 80) String name) {
     }
 
     public record TicketView(UUID id, String code, TicketStatus status, Long queueId, String queueName, String counter,

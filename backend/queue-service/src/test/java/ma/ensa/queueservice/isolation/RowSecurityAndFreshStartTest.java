@@ -70,7 +70,7 @@ class RowSecurityAndFreshStartTest {
     void withoutACallerTheServiceSeesNothingEvenIfRowsExist() throws Exception {
         try (Connection c = QueueTestDatabase.superuser(URL); Statement s = c.createStatement()) {
             s.execute("INSERT INTO establishment (id, organization_id, site_id, active) VALUES ('s-x', 'org-x', 's-x', true)");
-            s.execute("INSERT INTO service_queue (establishment_id, organization_id, site_id, name, prefix, avg_service_minutes, counter, last_number, is_open) VALUES ('s-x', 'org-x', 's-x', 'q', 'A', 5, 'P', 0, true)");
+            s.execute("INSERT INTO service_queue (establishment_id, organization_id, site_id, name, prefix, avg_service_minutes, counter, last_number, is_open, public_code) VALUES ('s-x', 'org-x', 's-x', 'q', 'A', 5, 'P', 0, true, 'pc-x')");
         }
         try {
             assertThat(queues.findAll()).as("no caller: no row").isEmpty();

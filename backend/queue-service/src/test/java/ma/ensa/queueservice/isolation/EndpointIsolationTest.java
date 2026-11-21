@@ -118,16 +118,44 @@ class EndpointIsolationTest {
 
     // ---------------------------------------------------------------- the tests
 
+    /**
+     * Customers (no account): the QR code's queue code and the ticket id are the only keys; no
+     * organization or site id is ever sent. Covered by PublicQueueTest (real status, read-only).
+     */
+    static final java.util.Set<String> PUBLIC = java.util.Set.of("GET /api/public/queues/{code}", "POST /api/public/queues/{code}/tickets",
+            "GET /api/public/tickets/{id}", "POST /api/public/tickets/{id}/cancel");
+    /** platform-service only (signed SERVICE caller), see PublicQueueTest. */
+    static final java.util.Set<String> SERVICE = java.util.Set.of("POST /internal/organizations/{organizationId}/purge");
+
     @Test
     void everyEndpointHasAnAttackCase() {
+        java.util.Set<String> classified = new java.util.TreeSet<>(CASES.keySet());
+        classified.addAll(PUBLIC);
+        classified.addAll(SERVICE);
         assertThat(endpoints()).as("endpoints of the service vs attack cases in this test")
-                .containsExactlyInAnyOrderElementsOf(CASES.keySet());
+                .containsExactlyInAnyOrderElementsOf(classified);
+    }
+
+    /** The provider's staff (SUPER_ADMIN, SUPPORT) have no organization: no customer data, no write. */
+    @Test
+    void providerStaffNeverSeeCustomerData() throws Exception {
+        String before = snapshot(B1.site());
+        for (String role : List.of("SUPER_ADMIN", "SUPPORT")) {
+            TenantContext provider = new TenantContext("provider", "boss@provider.test", "", "", role, List.of(), false);
+            for (String endpoint : CASES.keySet()) {
+                resetData();
+                MvcResult result = mvc.perform(CASES.get(endpoint).apply(B1).with(signedAs(provider))).andReturn();
+                assertThat(result.getResponse().getStatus()).as(role + " " + endpoint).isIn(403, 404);
+                assertThat(result.getResponse().getContentAsString()).doesNotContain("called-").doesNotContain("waiting-").doesNotContain("queue-");
+                assertThat(snapshot(B1.site())).isEqualTo(before);
+            }
+        }
     }
 
     @Test
     void anOrganizationNeverReachesTheDataOfAnother() throws Exception {
         String before = snapshot(B1.site());
-        for (String endpoint : endpoints()) {
+        for (String endpoint : CASES.keySet()) {
             resetData();
             MvcResult result = mvc.perform(CASES.get(endpoint).apply(B1).with(signedAs(ADMIN_A))).andReturn();
             assertRefusedOrEmpty(endpoint, result);
@@ -139,7 +167,7 @@ class EndpointIsolationTest {
     void staffOfOneSiteNeverReachesAnotherSite() throws Exception {
         String before = snapshot(A2.site());
         for (TenantContext caller : List.of(MANAGER_A1, AGENT_A1)) {
-            for (String endpoint : endpoints()) {
+            for (String endpoint : CASES.keySet()) {
                 resetData();
                 MvcResult result = mvc.perform(CASES.get(endpoint).apply(A2).with(signedAs(caller))).andReturn();
                 assertRefusedOrEmpty(caller.role() + " " + endpoint, result);
@@ -151,7 +179,7 @@ class EndpointIsolationTest {
     @Test
     void theSameCallsWorkOnTheCallersOwnData() throws Exception {
         for (TenantContext caller : List.of(ADMIN_A, MANAGER_A1)) {
-            for (String endpoint : endpoints()) {
+            for (String endpoint : CASES.keySet()) {
                 resetData();
                 MvcResult result = mvc.perform(CASES.get(endpoint).apply(A1).with(signedAs(caller))).andReturn();
                 int status = result.getResponse().getStatus();
@@ -172,7 +200,7 @@ class EndpointIsolationTest {
     void forgedHeadersAreRefusedOnEveryEndpoint() throws Exception {
         ContextSigner otherKey = new ContextSigner("another-key-not-shared-with-the-gateway-123", Clock.systemUTC(), Duration.ofSeconds(30));
         TenantContext claimed = new TenantContext("attacker", "x@b.test", "org-b", "ACTIVE", "ORG_ADMIN", List.of("site-b1"), false);
-        for (String endpoint : endpoints()) {
+        for (String endpoint : CASES.keySet()) {
             RequestPostProcessor unsigned = r -> {
                 r.addHeader(ContextHeaders.SUBJECT, "attacker");
                 r.addHeader(ContextHeaders.ORGANIZATION, "org-b");
@@ -250,8 +278,8 @@ class EndpointIsolationTest {
             s.execute("TRUNCATE ticket, weekly_hours, service_queue, establishment");
             for (Target t : List.of(A1, A2, B1)) {
                 s.execute("INSERT INTO establishment (id, organization_id, site_id, active) VALUES ('%s', '%s', '%s', true)".formatted(t.site(), t.org(), t.site()));
-                s.execute(("INSERT INTO service_queue (id, establishment_id, organization_id, site_id, name, prefix, avg_service_minutes, counter, last_number, is_open)"
-                        + " VALUES (%d, '%s', '%s', '%s', 'queue-%s', 'A', 5, 'P1', 2, true)").formatted(t.queue(), t.site(), t.org(), t.site(), t.site()));
+                s.execute(("INSERT INTO service_queue (id, establishment_id, organization_id, site_id, name, prefix, avg_service_minutes, counter, last_number, is_open, public_code)"
+                        + " VALUES (%d, '%s', '%s', '%s', 'queue-%s', 'A', 5, 'P1', 2, true, 'code-%s')").formatted(t.queue(), t.site(), t.org(), t.site(), t.site(), t.site()));
                 s.execute(("INSERT INTO ticket (id, queue_id, organization_id, site_id, number, code, status, owner_name, created_at, called_at)"
                         + " VALUES ('%s', %d, '%s', '%s', 1, 'A-001', 'CALLED', 'called-%s', TIMESTAMPTZ '2026-11-21 09:00:00+00', TIMESTAMPTZ '2026-11-21 09:05:00+00')").formatted(t.calledTicket(), t.queue(), t.org(), t.site(), t.site()));
                 s.execute(("INSERT INTO ticket (id, queue_id, organization_id, site_id, number, code, status, owner_name, created_at)"

@@ -71,6 +71,8 @@ class AppointmentIsolationTest {
 
     static final Map<String, Function<Target, MockHttpServletRequestBuilder>> CASES = Map.ofEntries(
             entry("GET /api/appointments", t -> get("/api/appointments").param("siteId", t.site())),
+            entry("POST /api/appointments", t -> post("/api/appointments").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"siteId\":\"" + t.site() + "\",\"queueId\":1,\"startsAt\":\"2030-01-07T09:00:00Z\",\"reason\":\"Visite\",\"customerName\":\"Nadia\"}")),
             entry("POST /api/appointments/{id}/complete", t -> post("/api/appointments/" + t.booked() + "/complete")),
             entry("POST /api/appointments/{id}/no-show", t -> post("/api/appointments/" + t.booked() + "/no-show")));
 
@@ -96,13 +98,16 @@ class AppointmentIsolationTest {
 
     @Test
     void everyEndpointHasAnAttackCase() {
-        assertThat(endpoints()).containsExactlyInAnyOrderElementsOf(CASES.keySet());
+        java.util.Set<String> classified = new java.util.TreeSet<>(CASES.keySet());
+        // platform-service only (signed SERVICE caller), see AppointmentStandingTest
+        classified.add("POST /internal/organizations/{organizationId}/purge");
+        assertThat(endpoints()).containsExactlyInAnyOrderElementsOf(classified);
     }
 
     @Test
     void anOrganizationNeverReachesTheDataOfAnother() throws Exception {
         String before = snapshot(B1.site());
-        for (String endpoint : endpoints()) {
+        for (String endpoint : CASES.keySet()) {
             resetData();
             assertRefusedOrEmpty(endpoint, mvc.perform(CASES.get(endpoint).apply(B1).with(signedAs(ADMIN_A))).andReturn());
             assertThat(snapshot(B1.site())).as(endpoint).isEqualTo(before);
@@ -113,7 +118,7 @@ class AppointmentIsolationTest {
     void staffOfOneSiteNeverReachesAnotherSite() throws Exception {
         String before = snapshot(A2.site());
         for (TenantContext caller : List.of(MANAGER_A1, AGENT_A1)) {
-            for (String endpoint : endpoints()) {
+            for (String endpoint : CASES.keySet()) {
                 resetData();
                 assertRefusedOrEmpty(caller.role() + " " + endpoint, mvc.perform(CASES.get(endpoint).apply(A2).with(signedAs(caller))).andReturn());
                 assertThat(snapshot(A2.site())).as(caller.role() + " " + endpoint).isEqualTo(before);
@@ -124,20 +129,40 @@ class AppointmentIsolationTest {
     @Test
     void theSameCallsWorkOnTheCallersOwnData() throws Exception {
         for (TenantContext caller : List.of(ADMIN_A, MANAGER_A1, AGENT_A1)) {
-            for (String endpoint : endpoints()) {
+            for (String endpoint : CASES.keySet()) {
                 resetData();
                 MvcResult result = mvc.perform(CASES.get(endpoint).apply(A1).with(signedAs(caller))).andReturn();
+                if (endpoint.equals("POST /api/appointments")) {
+                    assertThat(result.getResponse().getStatus()).as(caller.role() + " " + endpoint).isEqualTo(201);
+                    continue;
+                }
                 assertThat(result.getResponse().getStatus()).as(caller.role() + " " + endpoint).isEqualTo(200);
                 assertThat(result.getResponse().getContentAsString()).contains(A1.booked().toString());
             }
         }
     }
 
+    /** The provider's staff (SUPER_ADMIN, SUPPORT) have no organization: no customer data, no write. */
+    @Test
+    void providerStaffNeverSeeCustomerData() throws Exception {
+        String before = snapshot(B1.site());
+        for (String role : List.of("SUPER_ADMIN", "SUPPORT")) {
+            TenantContext provider = new TenantContext("provider", "boss@provider.test", "", "", role, List.of(), false);
+            for (String endpoint : CASES.keySet()) {
+                resetData();
+                MvcResult result = mvc.perform(CASES.get(endpoint).apply(B1).with(signedAs(provider))).andReturn();
+                assertThat(result.getResponse().getStatus()).as(role + " " + endpoint).isIn(403, 404);
+                assertThat(result.getResponse().getContentAsString()).doesNotContain(B1.booked().toString());
+            }
+        }
+        assertThat(snapshot(B1.site())).isEqualTo(before);
+    }
+
     @Test
     void forgedHeadersAreRefusedOnEveryEndpoint() throws Exception {
         ContextSigner otherKey = new ContextSigner("another-key-not-shared-with-the-gateway-123", Clock.systemUTC(), Duration.ofSeconds(30));
         TenantContext claimed = new TenantContext("attacker", "", "org-b", "ACTIVE", "ORG_ADMIN", List.of("site-b1"), false);
-        for (String endpoint : endpoints()) {
+        for (String endpoint : CASES.keySet()) {
             RequestPostProcessor unsigned = r -> {
                 r.addHeader(ContextHeaders.SUBJECT, "attacker");
                 r.addHeader(ContextHeaders.ORGANIZATION, "org-b");

@@ -121,6 +121,9 @@ services:
       PLATFORM_PAYMENTS_PROVIDER: ${PLATFORM_PAYMENTS_PROVIDER:-auto}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # purge of a cancelled organization in the other services
+      PLATFORM_SERVICES_QUEUEURL: http://queue-service:8081
+      PLATFORM_SERVICES_APPOINTMENTURL: http://appointment-service:8082
     volumes:
       - platform-secrets:/bootstrap:ro
     # internal only: no published port, reachable through the gateway
@@ -150,6 +153,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${QUEUE_DB_PASSWORD}
       # shared with the api-gateway: only requests it signed are served
       TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
+      # the REAL organization status, asked on every ticket / appointment creation
+      PLATFORM_SERVICE_URL: http://platform-service:8085
     tmpfs:
       - /tmp
     read_only: true
@@ -174,6 +179,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${APPOINTMENTS_DB_PASSWORD}
       # shared with the api-gateway: only requests it signed are served
       TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
+      # the REAL organization status, asked on every ticket / appointment creation
+      PLATFORM_SERVICE_URL: http://platform-service:8085
     tmpfs:
       - /tmp
     read_only: true

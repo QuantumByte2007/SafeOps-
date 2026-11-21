@@ -31,6 +31,12 @@ public class AppointmentController {
         return service.bySite(siteId);
     }
 
+    @PostMapping
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CREATED)
+    public AppointmentView book(@jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody Views.BookRequest request) {
+        return service.book(request);
+    }
+
     @PostMapping("/{id}/complete")
     public AppointmentView complete(@PathVariable UUID id) {
         return service.complete(id);

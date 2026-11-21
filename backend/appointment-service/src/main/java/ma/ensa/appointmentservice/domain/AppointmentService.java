@@ -1,7 +1,10 @@
 package ma.ensa.appointmentservice.domain;
 
 import ma.ensa.appointmentservice.web.Views.AppointmentView;
+import ma.ensa.tiko.context.OrganizationStanding;
+import ma.ensa.tiko.context.TenantContext;
 import ma.ensa.tiko.context.TenantContextHolder;
+import ma.ensa.appointmentservice.web.Views.BookRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,9 +26,35 @@ import static ma.ensa.tiko.context.TenantContext.ORG_ADMIN;
 public class AppointmentService {
 
     private final AppointmentRepository appointments;
+    private final OrganizationStanding.Source standing;
 
-    public AppointmentService(AppointmentRepository appointments) {
+    public AppointmentService(AppointmentRepository appointments, OrganizationStanding.Source standing) {
         this.appointments = appointments;
+        this.standing = standing;
+    }
+
+    /**
+     * Staff book for a customer. The organization's REAL status is asked from platform-service at
+     * this moment, whatever the caller's token or context says: SUSPENDED, CANCELLED or not yet
+     * paid, or a read-only site, books nothing. If the platform cannot answer, nothing is booked.
+     */
+    public AppointmentView book(BookRequest request) {
+        TenantContext caller = TenantContextHolder.require().requireRole(AGENT, MANAGER, ORG_ADMIN);
+        OrganizationStanding now;
+        try {
+            now = standing.standing(caller.organizationId(), request.siteId());
+        } catch (OrganizationStanding.StandingUnavailableException e) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "PLATFORM_UNAVAILABLE");
+        }
+        if (!now.acceptsNewWork()) {
+            String code = "SUSPENDED".equals(now.status()) ? "ORG_SUSPENDED"
+                    : "ACTIVE".equals(now.status()) || "PAST_DUE".equals(now.status()) ? "READ_ONLY" : "ORG_NOT_ACTIVE";
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, code);
+        }
+        String name = request.customerName() == null || request.customerName().isBlank() ? null : request.customerName().trim();
+        // row-level security refuses a site that is not one of the caller's (403)
+        return toView(appointments.saveAndFlush(new Appointment(caller.organizationId(), request.siteId(), request.queueId(),
+                request.startsAt(), request.reason().trim(), name)));
     }
 
     private static void staff() {
@@ -60,6 +89,7 @@ public class AppointmentService {
     }
 
     static AppointmentView toView(Appointment a) {
-        return new AppointmentView(a.getId(), a.getSiteId(), a.getQueueId(), a.getStartsAt(), a.getReason(), a.getStatus(), a.getCreatedAt());
+        return new AppointmentView(a.getId(), a.getSiteId(), a.getQueueId(), a.getStartsAt(), a.getReason(), a.getStatus(), a.getCreatedAt(),
+                a.getCustomerName());
     }
 }

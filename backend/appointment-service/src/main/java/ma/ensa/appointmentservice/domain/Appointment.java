@@ -50,8 +50,27 @@ public class Appointment {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "customer_name", length = 120)
+    private String customerName;
+
     protected Appointment() {
     }
+
+    /** Booked by staff for a customer. The site is the establishment (one row per site). */
+    public Appointment(String organizationId, String siteId, Long queueId, Instant startsAt, String reason, String customerName) {
+        this.id = UUID.randomUUID();
+        this.organizationId = organizationId;
+        this.siteId = siteId;
+        this.establishmentId = siteId;
+        this.queueId = queueId;
+        this.startsAt = startsAt;
+        this.reason = reason;
+        this.customerName = customerName;
+        this.status = AppointmentStatus.BOOKED;
+        this.createdAt = Instant.now();
+    }
+
+    public String getCustomerName() { return customerName; }
 
     /** Only a BOOKED appointment can be closed (served or no-show). */
     void close(AppointmentStatus outcome) {
