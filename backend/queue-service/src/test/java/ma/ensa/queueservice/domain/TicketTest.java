@@ -90,11 +90,10 @@ class TicketTest {
     }
 
     private Ticket ticket() {
-        return new Ticket(queue, 1, "client-1", "Client");
+        return new Ticket(queue, 1, "Client");
     }
 
     private Establishment establishment() {
-        return new Establishment("clinic", "Clinique Al Amal", "Clinique", "Casablanca", "CA",
-                "#41a98a", "#e0f4ec", "Rue Abou Alaa Zahar, Casablanca", "08:30", "16:30");
+        return new Establishment("org-1", "site-1");
     }
 }

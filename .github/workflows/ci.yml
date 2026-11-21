@@ -33,6 +33,8 @@ jobs:
           java-version: "21"
           cache: maven
           cache-dependency-path: backend/${{ matrix.service }}/pom.xml
+      - name: Install the shared tiko-context library
+        run: mvn -B -f backend/tiko-context/pom.xml install
       - name: Verify
         run: mvn -B -f backend/${{ matrix.service }}/pom.xml verify
 

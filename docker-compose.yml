@@ -112,11 +112,15 @@ services:
       start_period: 10s
 
   platform-service:
-    build: ./backend/platform-service
+    build:
+      context: ./backend
+      dockerfile: platform-service/Dockerfile
     environment:
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${PLATFORM_DB_NAME}"
       SPRING_DATASOURCE_USERNAME: ${PLATFORM_DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${PLATFORM_DB_PASSWORD}
+      # shared with the api-gateway: only requests it signed are served
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
       KEYCLOAK_INTERNAL_URL: http://keycloak:8080
       PLATFORM_PUBLIC_URL: http://localhost:${FRONTEND_DEV_PORT}
       SPRING_CONFIG_IMPORT: optional:file:/bootstrap/platform.properties
@@ -140,11 +144,15 @@ services:
         condition: service_completed_successfully
 
   queue-service:
-    build: ./backend/queue-service
+    build:
+      context: ./backend
+      dockerfile: queue-service/Dockerfile
     environment:
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${QUEUE_DB_NAME}"
       SPRING_DATASOURCE_USERNAME: ${QUEUE_DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${QUEUE_DB_PASSWORD}
+      # shared with the api-gateway: only requests it signed are served
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
     tmpfs:
       - /tmp
     read_only: true
@@ -160,11 +168,15 @@ services:
         condition: service_healthy
 
   appointment-service:
-    build: ./backend/appointment-service
+    build:
+      context: ./backend
+      dockerfile: appointment-service/Dockerfile
     environment:
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${APPOINTMENTS_DB_NAME}"
       SPRING_DATASOURCE_USERNAME: ${APPOINTMENTS_DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${APPOINTMENTS_DB_PASSWORD}
+      # shared with the api-gateway: only requests it signed are served
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
     tmpfs:
       - /tmp
     read_only: true

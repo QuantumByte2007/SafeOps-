@@ -9,12 +9,13 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 import java.util.Optional;
 
+/** Every query here is filtered by row-level security: only the caller's organization and sites. */
 public interface ServiceQueueRepository extends JpaRepository<ServiceQueue, Long> {
 
-    List<ServiceQueue> findByEstablishmentIdOrderByIdAsc(String establishmentId);
+    List<ServiceQueue> findBySiteIdOrderByIdAsc(String siteId);
 
-    // ticket numbers come from the queue row: two clients taking a ticket at the same
-    // time must not both read the same lastNumber
+    // ticket numbers come from the queue row: two tickets taken at the same time must not both
+    // read the same lastNumber
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select q from ServiceQueue q where q.id = :id")
     Optional<ServiceQueue> findByIdForUpdate(@Param("id") Long id);

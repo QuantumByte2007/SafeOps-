@@ -27,12 +27,15 @@ public class Ticket {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     private ServiceQueue queue;
 
-    @Column(name = "organization_id", length = 64)
+    @Column(name = "organization_id", length = 64, nullable = false)
     private String organizationId;
+
+    @Column(name = "site_id", length = 64, nullable = false)
+    private String siteId;
 
     private int number;
     private String code;
-    // Keycloak "sub" of the client, as forwarded by the gateway
+    // legacy: customers have no account any more; always null for new tickets
     private String ownerSubject;
     private String ownerName;
 
@@ -46,15 +49,14 @@ public class Ticket {
     protected Ticket() {
     }
 
-    public Ticket(ServiceQueue queue, int number, String ownerSubject, String ownerName) {
+    /** A ticket belongs to the organization and site of its queue (also enforced by a foreign key). */
+    public Ticket(ServiceQueue queue, int number, String ownerName) {
         this.id = UUID.randomUUID();
         this.queue = queue;
-        this.organizationId = queue.getEstablishment().getOrganizationId() == null
-                ? queue.getEstablishment().getId()
-                : queue.getEstablishment().getOrganizationId();
+        this.organizationId = queue.getOrganizationId();
+        this.siteId = queue.getSiteId();
         this.number = number;
         this.code = "%s-%03d".formatted(queue.getPrefix(), number);
-        this.ownerSubject = ownerSubject;
         this.ownerName = ownerName;
         this.status = TicketStatus.WAITING;
         this.createdAt = Instant.now();
@@ -94,15 +96,11 @@ public class Ticket {
     public UUID getId() { return id; }
     public ServiceQueue getQueue() { return queue; }
     public String getOrganizationId() { return organizationId; }
+    public String getSiteId() { return siteId; }
     public int getNumber() { return number; }
     public String getCode() { return code; }
-    public String getOwnerSubject() { return ownerSubject; }
     public String getOwnerName() { return ownerName; }
     public TicketStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getCalledAt() { return calledAt; }
-
-    void assignOrganizationId(String organizationId) {
-        this.organizationId = organizationId;
-    }
 }

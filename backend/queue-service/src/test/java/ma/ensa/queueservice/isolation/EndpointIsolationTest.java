@@ -1,0 +1,265 @@
+package ma.ensa.queueservice.isolation;
+
+import ma.ensa.tiko.context.ContextHeaders;
+import ma.ensa.tiko.context.ContextSigner;
+import ma.ensa.tiko.context.TenantContext;
+import ma.ensa.tiko.context.TenantContextFilter;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.function.Function;
+
+import static java.util.Map.entry;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+
+/**
+ * Every endpoint of the service, discovered from Spring itself, is attacked:
+ * <ul>
+ *     <li>an ORG_ADMIN of organization A against the data of organization B;</li>
+ *     <li>a MANAGER and an AGENT of site A1 against site A2 of their own organization;</li>
+ *     <li>requests with forged X-Auth-* headers (no signature, or another key).</li>
+ * </ul>
+ * Each attack must be refused (403/404) or see nothing (an empty list), and the victim's rows must
+ * be exactly the same afterwards. The same calls on the caller's own data must work, so a refusal
+ * proves isolation and not a broken endpoint. A new endpoint without a case here fails the build.
+ */
+@SpringBootTest
+class EndpointIsolationTest {
+
+    static final String URL = QueueTestDatabase.create("queue_isolation");
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> URL);
+        registry.add("spring.datasource.username", () -> QueueTestDatabase.APP_USER);
+        registry.add("spring.datasource.password", () -> QueueTestDatabase.APP_PASSWORD);
+        registry.add("tiko.context.key", () -> QueueTestDatabase.KEY);
+    }
+
+    /** The data of one site: a queue with a CALLED and a WAITING ticket, and opening hours. */
+    record Target(String org, String site, long queue, UUID calledTicket, UUID waitingTicket) {
+    }
+
+    static final Target A1 = new Target("org-a", "site-a1", 101, uuid(1), uuid(2));
+    static final Target A2 = new Target("org-a", "site-a2", 102, uuid(3), uuid(4));
+    static final Target B1 = new Target("org-b", "site-b1", 103, uuid(5), uuid(6));
+
+    static final TenantContext ADMIN_A = new TenantContext("admin-a", "admin@a.test", "org-a", "ACTIVE", "ORG_ADMIN", List.of("site-a1", "site-a2"), false);
+    static final TenantContext MANAGER_A1 = new TenantContext("manager-a1", "manager@a.test", "org-a", "ACTIVE", "MANAGER", List.of("site-a1"), false);
+    static final TenantContext AGENT_A1 = new TenantContext("agent-a1", "agent@a.test", "org-a", "ACTIVE", "AGENT", List.of("site-a1"), false);
+
+    static final String QUEUE_BODY = "{\"name\":\"Renamed\",\"prefix\":\"Z\",\"avgServiceMinutes\":3,\"counter\":\"P9\"}";
+
+    /** One request per endpoint, aimed at a target site. Add one when you add an endpoint. */
+    static final Map<String, Function<Target, MockHttpServletRequestBuilder>> CASES = Map.ofEntries(
+            entry("GET /api/queues", t -> get("/api/queues").param("siteId", t.site())),
+            entry("POST /api/queues", t -> post("/api/queues").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"siteId\":\"" + t.site() + "\",\"name\":\"New\",\"prefix\":\"N\",\"avgServiceMinutes\":3,\"counter\":\"P1\"}")),
+            entry("PUT /api/queues/{id}", t -> put("/api/queues/" + t.queue()).contentType(MediaType.APPLICATION_JSON).content(QUEUE_BODY)),
+            entry("DELETE /api/queues/{id}", t -> delete("/api/queues/" + t.queue())),
+            entry("GET /api/queues/{id}/counter", t -> get("/api/queues/" + t.queue() + "/counter")),
+            entry("POST /api/queues/{id}/call-next", t -> post("/api/queues/" + t.queue() + "/call-next")),
+            entry("PUT /api/queues/{id}/status", t -> put("/api/queues/" + t.queue() + "/status").contentType(MediaType.APPLICATION_JSON).content("{\"open\":false}")),
+            entry("POST /api/tickets/{id}/served", t -> post("/api/tickets/" + t.calledTicket() + "/served")),
+            entry("POST /api/tickets/{id}/no-show", t -> post("/api/tickets/" + t.calledTicket() + "/no-show")),
+            entry("GET /api/site-hours/{siteId}", t -> get("/api/site-hours/" + t.site())),
+            entry("PUT /api/site-hours/{siteId}", t -> put("/api/site-hours/" + t.site()).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"intervals\":[{\"dayOfWeek\":2,\"opensAt\":\"09:00\",\"closesAt\":\"10:00\"}]}")));
+
+    @Autowired
+    WebApplicationContext context;
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    RequestMappingHandlerMapping mappings;
+
+    /** The real filter, as the service registers it (plain MockMvc would skip servlet filters). */
+    @Autowired
+    FilterRegistrationBean<TenantContextFilter> tenantContextFilter;
+
+    MockMvc mvc;
+    final ContextSigner signer = new ContextSigner(QueueTestDatabase.KEY, Clock.systemUTC(), Duration.ofSeconds(30));
+
+    @BeforeEach
+    void setUp() throws Exception {
+        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(tenantContextFilter.getFilter()).build();
+        resetData();
+    }
+
+    // ---------------------------------------------------------------- the tests
+
+    @Test
+    void everyEndpointHasAnAttackCase() {
+        assertThat(endpoints()).as("endpoints of the service vs attack cases in this test")
+                .containsExactlyInAnyOrderElementsOf(CASES.keySet());
+    }
+
+    @Test
+    void anOrganizationNeverReachesTheDataOfAnother() throws Exception {
+        String before = snapshot(B1.site());
+        for (String endpoint : endpoints()) {
+            resetData();
+            MvcResult result = mvc.perform(CASES.get(endpoint).apply(B1).with(signedAs(ADMIN_A))).andReturn();
+            assertRefusedOrEmpty(endpoint, result);
+            assertThat(snapshot(B1.site())).as(endpoint + " left organization B untouched").isEqualTo(before);
+        }
+    }
+
+    @Test
+    void staffOfOneSiteNeverReachesAnotherSite() throws Exception {
+        String before = snapshot(A2.site());
+        for (TenantContext caller : List.of(MANAGER_A1, AGENT_A1)) {
+            for (String endpoint : endpoints()) {
+                resetData();
+                MvcResult result = mvc.perform(CASES.get(endpoint).apply(A2).with(signedAs(caller))).andReturn();
+                assertRefusedOrEmpty(caller.role() + " " + endpoint, result);
+                assertThat(snapshot(A2.site())).as(caller.role() + " " + endpoint + " left site A2 untouched").isEqualTo(before);
+            }
+        }
+    }
+
+    @Test
+    void theSameCallsWorkOnTheCallersOwnData() throws Exception {
+        for (TenantContext caller : List.of(ADMIN_A, MANAGER_A1)) {
+            for (String endpoint : endpoints()) {
+                resetData();
+                MvcResult result = mvc.perform(CASES.get(endpoint).apply(A1).with(signedAs(caller))).andReturn();
+                int status = result.getResponse().getStatus();
+                if (endpoint.equals("DELETE /api/queues/{id}")) {
+                    // reached the queue and refused by the business rule: it has tickets
+                    assertThat(result.getResponse().getContentAsString()).as(endpoint).contains("QUEUE_HAS_TICKETS");
+                } else {
+                    assertThat(status).as(caller.role() + " " + endpoint + " on its own site").isIn(200, 201, 204);
+                }
+            }
+        }
+        resetData();
+        assertThat(mvc.perform(get("/api/queues").param("siteId", A1.site()).with(signedAs(AGENT_A1))).andReturn()
+                .getResponse().getContentAsString()).contains("queue-site-a1");
+    }
+
+    @Test
+    void forgedHeadersAreRefusedOnEveryEndpoint() throws Exception {
+        ContextSigner otherKey = new ContextSigner("another-key-not-shared-with-the-gateway-123", Clock.systemUTC(), Duration.ofSeconds(30));
+        TenantContext claimed = new TenantContext("attacker", "x@b.test", "org-b", "ACTIVE", "ORG_ADMIN", List.of("site-b1"), false);
+        for (String endpoint : endpoints()) {
+            RequestPostProcessor unsigned = r -> {
+                r.addHeader(ContextHeaders.SUBJECT, "attacker");
+                r.addHeader(ContextHeaders.ORGANIZATION, "org-b");
+                r.addHeader(ContextHeaders.ROLE, "ORG_ADMIN");
+                r.addHeader(ContextHeaders.SITES, "site-b1");
+                return r;
+            };
+            RequestPostProcessor wrongKey = r -> {
+                otherKey.sign(claimed, r.getMethod(), r.getRequestURI()).forEach(r::addHeader);
+                return r;
+            };
+            for (RequestPostProcessor forged : List.of(unsigned, wrongKey)) {
+                resetData();
+                MvcResult result = mvc.perform(CASES.get(endpoint).apply(B1).with(forged)).andReturn();
+                assertThat(result.getResponse().getStatus()).as(endpoint + " with forged headers").isEqualTo(401);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    List<String> endpoints() {
+        TreeSet<String> found = new TreeSet<>();
+        for (RequestMappingInfo info : mappings.getHandlerMethods().keySet()) {
+            for (String pattern : info.getPathPatternsCondition().getPatternValues()) {
+                if (pattern.startsWith("/error")) {
+                    continue;
+                }
+                info.getMethodsCondition().getMethods().forEach(method -> found.add(method.name() + " " + pattern));
+            }
+        }
+        return new ArrayList<>(found);
+    }
+
+    RequestPostProcessor signedAs(TenantContext caller) {
+        return request -> {
+            signer.sign(caller, request.getMethod(), request.getRequestURI()).forEach(request::addHeader);
+            return request;
+        };
+    }
+
+    static void assertRefusedOrEmpty(String what, MvcResult result) throws Exception {
+        int status = result.getResponse().getStatus();
+        String body = result.getResponse().getContentAsString();
+        boolean refused = status == 403 || status == 404;
+        boolean sawNothing = "GET".equals(result.getRequest().getMethod()) && status == 200 && "[]".equals(body);
+        assertThat(refused || sawNothing).as(what + " answered " + status + " " + body).isTrue();
+    }
+
+    static UUID uuid(int n) {
+        return UUID.fromString("00000000-0000-4000-8000-%012d".formatted(n));
+    }
+
+    /** Everything stored for one site, as text (read as superuser: row security does not apply). */
+    static String snapshot(String site) throws Exception {
+        StringBuilder all = new StringBuilder();
+        try (Connection c = QueueTestDatabase.superuser(URL)) {
+            for (String table : List.of("establishment", "service_queue", "ticket", "weekly_hours")) {
+                try (PreparedStatement s = c.prepareStatement("SELECT row_to_json(x)::text FROM " + table + " x WHERE site_id = ? ORDER BY 1")) {
+                    s.setString(1, site);
+                    try (ResultSet rs = s.executeQuery()) {
+                        while (rs.next()) {
+                            all.append(table).append(' ').append(rs.getString(1)).append('\n');
+                        }
+                    }
+                }
+            }
+        }
+        assertThat(all).as("site " + site + " has data to protect").contains("ticket");
+        return all.toString();
+    }
+
+    static void resetData() throws Exception {
+        try (Connection c = QueueTestDatabase.superuser(URL); Statement s = c.createStatement()) {
+            s.execute("TRUNCATE ticket, weekly_hours, service_queue, establishment");
+            for (Target t : List.of(A1, A2, B1)) {
+                s.execute("INSERT INTO establishment (id, organization_id, site_id, active) VALUES ('%s', '%s', '%s', true)".formatted(t.site(), t.org(), t.site()));
+                s.execute(("INSERT INTO service_queue (id, establishment_id, organization_id, site_id, name, prefix, avg_service_minutes, counter, last_number, is_open)"
+                        + " VALUES (%d, '%s', '%s', '%s', 'queue-%s', 'A', 5, 'P1', 2, true)").formatted(t.queue(), t.site(), t.org(), t.site(), t.site()));
+                s.execute(("INSERT INTO ticket (id, queue_id, organization_id, site_id, number, code, status, owner_name, created_at, called_at)"
+                        + " VALUES ('%s', %d, '%s', '%s', 1, 'A-001', 'CALLED', 'called-%s', TIMESTAMPTZ '2026-11-21 09:00:00+00', TIMESTAMPTZ '2026-11-21 09:05:00+00')").formatted(t.calledTicket(), t.queue(), t.org(), t.site(), t.site()));
+                s.execute(("INSERT INTO ticket (id, queue_id, organization_id, site_id, number, code, status, owner_name, created_at)"
+                        + " VALUES ('%s', %d, '%s', '%s', 2, 'A-002', 'WAITING', 'waiting-%s', TIMESTAMPTZ '2026-11-21 09:01:00+00')").formatted(t.waitingTicket(), t.queue(), t.org(), t.site(), t.site()));
+                // fixed ids: the snapshot must only change if an attack changed something
+                s.execute(("INSERT INTO weekly_hours (id, establishment_id, organization_id, site_id, day_of_week, opens_at, closes_at)"
+                        + " VALUES (%d, '%s', '%s', '%s', 1, '08:00', '12:00')").formatted(t.queue(), t.site(), t.org(), t.site()));
+            }
+        }
+    }
+}

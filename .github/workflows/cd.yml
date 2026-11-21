@@ -34,14 +34,22 @@ jobs:
         include:
           - image: api-gateway
             context: backend/api-gateway
+            file: backend/api-gateway/Dockerfile
+          - image: platform-service
+            context: backend
+            file: backend/platform-service/Dockerfile
           - image: queue-service
-            context: backend/queue-service
+            context: backend
+            file: backend/queue-service/Dockerfile
           - image: appointment-service
-            context: backend/appointment-service
+            context: backend
+            file: backend/appointment-service/Dockerfile
           - image: profile-notification-service
             context: backend/profile-notification-service
+            file: backend/profile-notification-service/Dockerfile
           - image: frontend
             context: frontend
+            file: frontend/Dockerfile
     steps:
       - uses: actions/checkout@v7
         with:
@@ -79,6 +87,7 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
           push: true
           tags: ${{ steps.tags.outputs.tags }}
           cache-from: type=gha,scope=${{ matrix.image }}

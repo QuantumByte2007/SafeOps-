@@ -7,11 +7,12 @@ import org.springframework.data.repository.query.Param;
 
 import java.util.List;
 
+/** Every query here is filtered by row-level security: only the caller's organization and sites. */
 public interface WeeklyHoursRepository extends JpaRepository<WeeklyHours, Long> {
 
-    List<WeeklyHours> findByEstablishmentIdOrderByDayOfWeekAscOpensAtAsc(String establishmentId);
+    List<WeeklyHours> findBySiteIdOrderByDayOfWeekAscOpensAtAsc(String siteId);
 
     @Modifying
-    @Query("delete from WeeklyHours h where h.establishment.id = :establishmentId")
-    void deleteByEstablishmentId(@Param("establishmentId") String establishmentId);
+    @Query("delete from WeeklyHours h where h.siteId = :siteId")
+    void deleteBySiteId(@Param("siteId") String siteId);
 }

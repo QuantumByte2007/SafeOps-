@@ -1,35 +1,38 @@
 package ma.ensa.appointmentservice.domain;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
-import jakarta.persistence.Index;
 import jakarta.persistence.Table;
-import jakarta.persistence.Column;
 
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * A booked time slot at a site. Rows are created by the public booking flow (step 2B); staff
+ * close them here. organization_id + site_id drive row-level security.
+ */
 @Entity
-@Table(name = "appointment", indexes = {
-        @Index(columnList = "ownerSubject, startsAt, status"),
-        @Index(columnList = "establishmentId, startsAt"),
-        @Index(columnList = "organization_id, starts_at")
-})
+@Table(name = "appointment")
 public class Appointment {
 
     @Id
     private UUID id;
 
-    @Column(name = "owner_subject", nullable = false, length = 255)
+    // legacy: customers have no account any more; null for new appointments
+    @Column(name = "owner_subject", length = 255)
     private String ownerSubject;
 
     @Column(name = "establishment_id", nullable = false, length = 128)
     private String establishmentId;
 
-    @Column(name = "organization_id", length = 64)
+    @Column(name = "organization_id", nullable = false, length = 64)
     private String organizationId;
+
+    @Column(name = "site_id", nullable = false, length = 128)
+    private String siteId;
 
     @Column(name = "queue_id", nullable = false)
     private Long queueId;
@@ -50,60 +53,20 @@ public class Appointment {
     protected Appointment() {
     }
 
-    public Appointment(String ownerSubject, String establishmentId, Long queueId, Instant startsAt, String reason) {
-        this.id = UUID.randomUUID();
-        this.ownerSubject = ownerSubject;
-        this.establishmentId = establishmentId;
-        // Slice 1: establishment and organisation share the same id.
-        this.organizationId = establishmentId;
-        this.queueId = queueId;
-        this.startsAt = startsAt;
-        this.reason = reason;
-        this.status = AppointmentStatus.BOOKED;
-        this.createdAt = Instant.now();
+    /** Only a BOOKED appointment can be closed (served or no-show). */
+    void close(AppointmentStatus outcome) {
+        if (status != AppointmentStatus.BOOKED) {
+            throw new IllegalStateException("only a booked appointment can be closed");
+        }
+        status = outcome;
     }
 
-    public void setStatus(AppointmentStatus status) {
-        this.status = status;
-    }
-
-    public UUID getId() {
-        return id;
-    }
-
-    public String getOwnerSubject() {
-        return ownerSubject;
-    }
-
-    public String getEstablishmentId() {
-        return establishmentId;
-    }
-
-    public String getOrganizationId() {
-        return organizationId;
-    }
-
-    void assignOrganizationId(String organizationId) {
-        this.organizationId = organizationId;
-    }
-
-    public Long getQueueId() {
-        return queueId;
-    }
-
-    public Instant getStartsAt() {
-        return startsAt;
-    }
-
-    public String getReason() {
-        return reason;
-    }
-
-    public AppointmentStatus getStatus() {
-        return status;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
+    public UUID getId() { return id; }
+    public String getOrganizationId() { return organizationId; }
+    public String getSiteId() { return siteId; }
+    public Long getQueueId() { return queueId; }
+    public Instant getStartsAt() { return startsAt; }
+    public String getReason() { return reason; }
+    public AppointmentStatus getStatus() { return status; }
+    public Instant getCreatedAt() { return createdAt; }
 }

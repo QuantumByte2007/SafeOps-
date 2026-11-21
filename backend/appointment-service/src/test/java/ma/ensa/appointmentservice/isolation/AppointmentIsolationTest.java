@@ -1,0 +1,248 @@
+package ma.ensa.appointmentservice.isolation;
+
+import ma.ensa.tiko.context.ContextHeaders;
+import ma.ensa.tiko.context.ContextSigner;
+import ma.ensa.tiko.context.TenantContext;
+import ma.ensa.tiko.context.TenantContextFilter;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.Statement;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.function.Function;
+
+import static java.util.Map.entry;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
+/**
+ * Every endpoint, discovered from Spring, attacked across organizations and across sites, and
+ * with forged headers. Attacks must be refused or see nothing, and leave the victim's rows
+ * unchanged; the same calls on the caller's own data must work. A new endpoint without a case
+ * here fails the build. The tables are guarded by forced row-level security; a fresh start is empty.
+ */
+@SpringBootTest
+class AppointmentIsolationTest {
+
+    static final String URL = AppointmentTestDatabase.create("appointments_isolation");
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", () -> URL);
+        registry.add("spring.datasource.username", () -> AppointmentTestDatabase.APP_USER);
+        registry.add("spring.datasource.password", () -> AppointmentTestDatabase.APP_PASSWORD);
+        registry.add("tiko.context.key", () -> AppointmentTestDatabase.KEY);
+    }
+
+    record Target(String org, String site, UUID booked) {
+    }
+
+    static final Target A1 = new Target("org-a", "site-a1", uuid(1));
+    static final Target A2 = new Target("org-a", "site-a2", uuid(2));
+    static final Target B1 = new Target("org-b", "site-b1", uuid(3));
+
+    static final TenantContext ADMIN_A = new TenantContext("admin-a", "", "org-a", "ACTIVE", "ORG_ADMIN", List.of("site-a1", "site-a2"), false);
+    static final TenantContext MANAGER_A1 = new TenantContext("manager-a1", "", "org-a", "ACTIVE", "MANAGER", List.of("site-a1"), false);
+    static final TenantContext AGENT_A1 = new TenantContext("agent-a1", "", "org-a", "ACTIVE", "AGENT", List.of("site-a1"), false);
+
+    static final Map<String, Function<Target, MockHttpServletRequestBuilder>> CASES = Map.ofEntries(
+            entry("GET /api/appointments", t -> get("/api/appointments").param("siteId", t.site())),
+            entry("POST /api/appointments/{id}/complete", t -> post("/api/appointments/" + t.booked() + "/complete")),
+            entry("POST /api/appointments/{id}/no-show", t -> post("/api/appointments/" + t.booked() + "/no-show")));
+
+    @Autowired
+    WebApplicationContext context;
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    RequestMappingHandlerMapping mappings;
+
+    /** The real filter, as the service registers it (plain MockMvc would skip servlet filters). */
+    @Autowired
+    FilterRegistrationBean<TenantContextFilter> tenantContextFilter;
+
+    MockMvc mvc;
+    final ContextSigner signer = new ContextSigner(AppointmentTestDatabase.KEY, Clock.systemUTC(), Duration.ofSeconds(30));
+
+    @BeforeEach
+    void setUp() throws Exception {
+        mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(tenantContextFilter.getFilter()).build();
+        resetData();
+    }
+
+    @Test
+    void everyEndpointHasAnAttackCase() {
+        assertThat(endpoints()).containsExactlyInAnyOrderElementsOf(CASES.keySet());
+    }
+
+    @Test
+    void anOrganizationNeverReachesTheDataOfAnother() throws Exception {
+        String before = snapshot(B1.site());
+        for (String endpoint : endpoints()) {
+            resetData();
+            assertRefusedOrEmpty(endpoint, mvc.perform(CASES.get(endpoint).apply(B1).with(signedAs(ADMIN_A))).andReturn());
+            assertThat(snapshot(B1.site())).as(endpoint).isEqualTo(before);
+        }
+    }
+
+    @Test
+    void staffOfOneSiteNeverReachesAnotherSite() throws Exception {
+        String before = snapshot(A2.site());
+        for (TenantContext caller : List.of(MANAGER_A1, AGENT_A1)) {
+            for (String endpoint : endpoints()) {
+                resetData();
+                assertRefusedOrEmpty(caller.role() + " " + endpoint, mvc.perform(CASES.get(endpoint).apply(A2).with(signedAs(caller))).andReturn());
+                assertThat(snapshot(A2.site())).as(caller.role() + " " + endpoint).isEqualTo(before);
+            }
+        }
+    }
+
+    @Test
+    void theSameCallsWorkOnTheCallersOwnData() throws Exception {
+        for (TenantContext caller : List.of(ADMIN_A, MANAGER_A1, AGENT_A1)) {
+            for (String endpoint : endpoints()) {
+                resetData();
+                MvcResult result = mvc.perform(CASES.get(endpoint).apply(A1).with(signedAs(caller))).andReturn();
+                assertThat(result.getResponse().getStatus()).as(caller.role() + " " + endpoint).isEqualTo(200);
+                assertThat(result.getResponse().getContentAsString()).contains(A1.booked().toString());
+            }
+        }
+    }
+
+    @Test
+    void forgedHeadersAreRefusedOnEveryEndpoint() throws Exception {
+        ContextSigner otherKey = new ContextSigner("another-key-not-shared-with-the-gateway-123", Clock.systemUTC(), Duration.ofSeconds(30));
+        TenantContext claimed = new TenantContext("attacker", "", "org-b", "ACTIVE", "ORG_ADMIN", List.of("site-b1"), false);
+        for (String endpoint : endpoints()) {
+            RequestPostProcessor unsigned = r -> {
+                r.addHeader(ContextHeaders.SUBJECT, "attacker");
+                r.addHeader(ContextHeaders.ORGANIZATION, "org-b");
+                r.addHeader(ContextHeaders.ROLE, "ORG_ADMIN");
+                r.addHeader(ContextHeaders.SITES, "site-b1");
+                return r;
+            };
+            RequestPostProcessor wrongKey = r -> {
+                otherKey.sign(claimed, r.getMethod(), r.getRequestURI()).forEach(r::addHeader);
+                return r;
+            };
+            for (RequestPostProcessor forged : List.of(unsigned, wrongKey)) {
+                resetData();
+                assertThat(mvc.perform(CASES.get(endpoint).apply(B1).with(forged)).andReturn().getResponse().getStatus())
+                        .as(endpoint).isEqualTo(401);
+            }
+        }
+        assertThat(snapshot(B1.site())).contains("BOOKED");
+    }
+
+    @Test
+    void theTableIsGuardedByForcedRowLevelSecurity() throws Exception {
+        try (Connection c = AppointmentTestDatabase.superuser(URL); Statement s = c.createStatement();
+             ResultSet rs = s.executeQuery("""
+                     SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                     WHERE n.nspname = 'public' AND c.relkind = 'r'
+                       AND EXISTS (SELECT 1 FROM information_schema.columns col
+                                   WHERE col.table_schema = 'public' AND col.table_name = c.relname AND col.column_name = 'organization_id')
+                       AND NOT (c.relrowsecurity AND c.relforcerowsecurity
+                                AND EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid))""")) {
+            List<String> unguarded = new ArrayList<>();
+            while (rs.next()) {
+                unguarded.add(rs.getString(1));
+            }
+            assertThat(unguarded).isEmpty();
+        }
+    }
+
+    @Test
+    void aFreshStartHoldsNoAppointment() throws Exception {
+        String fresh = AppointmentTestDatabase.create("appointments_fresh");
+        org.flywaydb.core.Flyway.configure().dataSource(fresh, AppointmentTestDatabase.APP_USER, AppointmentTestDatabase.APP_PASSWORD).load().migrate();
+        try (Connection c = AppointmentTestDatabase.superuser(fresh); Statement s = c.createStatement();
+             ResultSet rs = s.executeQuery("SELECT count(*) FROM appointment")) {
+            rs.next();
+            assertThat(rs.getLong(1)).isZero();
+        }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    List<String> endpoints() {
+        TreeSet<String> found = new TreeSet<>();
+        for (RequestMappingInfo info : mappings.getHandlerMethods().keySet()) {
+            for (String pattern : info.getPathPatternsCondition().getPatternValues()) {
+                if (!pattern.startsWith("/error")) {
+                    info.getMethodsCondition().getMethods().forEach(m -> found.add(m.name() + " " + pattern));
+                }
+            }
+        }
+        return new ArrayList<>(found);
+    }
+
+    RequestPostProcessor signedAs(TenantContext caller) {
+        return request -> {
+            signer.sign(caller, request.getMethod(), request.getRequestURI()).forEach(request::addHeader);
+            return request;
+        };
+    }
+
+    static void assertRefusedOrEmpty(String what, MvcResult result) throws Exception {
+        int status = result.getResponse().getStatus();
+        String body = result.getResponse().getContentAsString();
+        boolean refused = status == 403 || status == 404;
+        boolean sawNothing = "GET".equals(result.getRequest().getMethod()) && status == 200 && "[]".equals(body);
+        assertThat(refused || sawNothing).as(what + " answered " + status + " " + body).isTrue();
+    }
+
+    static UUID uuid(int n) {
+        return UUID.fromString("00000000-0000-4000-8000-%012d".formatted(n));
+    }
+
+    static String snapshot(String site) throws Exception {
+        StringBuilder all = new StringBuilder();
+        try (Connection c = AppointmentTestDatabase.superuser(URL);
+             PreparedStatement s = c.prepareStatement("SELECT row_to_json(x)::text FROM appointment x WHERE site_id = ? ORDER BY 1")) {
+            s.setString(1, site);
+            try (ResultSet rs = s.executeQuery()) {
+                while (rs.next()) {
+                    all.append(rs.getString(1)).append('\n');
+                }
+            }
+        }
+        assertThat(all).as("site " + site + " has data to protect").contains("BOOKED");
+        return all.toString();
+    }
+
+    static void resetData() throws Exception {
+        try (Connection c = AppointmentTestDatabase.superuser(URL); Statement s = c.createStatement()) {
+            s.execute("TRUNCATE appointment");
+            for (Target t : List.of(A1, A2, B1)) {
+                s.execute(("INSERT INTO appointment (id, establishment_id, organization_id, site_id, queue_id, starts_at, reason, status, created_at)"
+                        + " VALUES ('%s', '%s', '%s', '%s', 1, TIMESTAMPTZ '2026-12-01 09:30:00+00', 'reason-%s', 'BOOKED', TIMESTAMPTZ '2026-11-21 09:00:00+00')")
+                        .formatted(t.booked(), t.site(), t.org(), t.site(), t.site()));
+            }
+        }
+    }
+}

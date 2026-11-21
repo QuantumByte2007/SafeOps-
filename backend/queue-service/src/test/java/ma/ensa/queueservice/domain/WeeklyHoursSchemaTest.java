@@ -19,7 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * V2 adds the establishment suspension flag and the weekly opening calendar. The rules are in
+ * Runs as the container superuser (row-level security does not apply): it checks the table
+ * rules themselves. V2 adds the establishment suspension flag and the weekly opening calendar. The rules are in
  * the migration, so they must hold for rows written outside the API too.
  */
 class WeeklyHoursSchemaTest {
@@ -39,7 +40,7 @@ class WeeklyHoursSchemaTest {
         connection = DriverManager.getConnection(
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         try (Statement statement = connection.createStatement()) {
-            statement.execute("INSERT INTO establishment (id, name) VALUES ('clinic', 'Clinique')");
+            statement.execute("INSERT INTO establishment (id, name, organization_id, site_id) VALUES ('clinic', 'Clinique', 'org-1', 'clinic')");
         }
     }
 
@@ -61,7 +62,7 @@ class WeeklyHoursSchemaTest {
             while (columns.next()) {
                 names.append(columns.getString("column_name")).append(',');
             }
-            assertEquals("id,establishment_id,day_of_week,opens_at,closes_at,", names.toString());
+            assertEquals("id,establishment_id,day_of_week,opens_at,closes_at,organization_id,site_id,", names.toString());
         }
 
         try (Statement statement = connection.createStatement();
@@ -113,19 +114,20 @@ class WeeklyHoursSchemaTest {
         }
         // later tests in this class do not depend on the establishment row
         try (Statement statement = connection.createStatement()) {
-            statement.execute("INSERT INTO establishment (id, name) VALUES ('clinic', 'Clinique')");
+            statement.execute("INSERT INTO establishment (id, name, organization_id, site_id) VALUES ('clinic', 'Clinique', 'org-1', 'clinic')");
         }
     }
 
     private void insertInterval(String establishmentId, int day, String opensAt, String closesAt)
             throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(
-                "INSERT INTO weekly_hours (establishment_id, day_of_week, opens_at, closes_at)"
-                        + " VALUES (?, ?, CAST(? AS time), CAST(? AS time))")) {
+                "INSERT INTO weekly_hours (establishment_id, organization_id, site_id, day_of_week, opens_at, closes_at)"
+                        + " VALUES (?, 'org-1', ?, ?, CAST(? AS time), CAST(? AS time))")) {
             ps.setString(1, establishmentId);
-            ps.setInt(2, day);
-            ps.setString(3, opensAt);
-            ps.setString(4, closesAt);
+            ps.setString(2, establishmentId);
+            ps.setInt(3, day);
+            ps.setString(4, opensAt);
+            ps.setString(5, closesAt);
             ps.executeUpdate();
         }
     }

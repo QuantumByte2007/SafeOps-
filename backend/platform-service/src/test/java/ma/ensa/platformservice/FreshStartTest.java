@@ -33,6 +33,7 @@ class FreshStartTest {
         registry.add("spring.datasource.url", () -> URL);
         registry.add("spring.datasource.username", () -> PostgresSupport.APP_USER);
         registry.add("spring.datasource.password", () -> PostgresSupport.APP_PASSWORD);
+        registry.add("tiko.context.key", () -> PlatformIntegrationTest.KEY);
     }
 
     @Autowired

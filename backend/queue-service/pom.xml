@@ -41,6 +41,12 @@
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-database-postgresql</artifactId>
         </dependency>
+        <!-- signed caller context + row-level security hook, shared by every service -->
+        <dependency>
+            <groupId>ma.ensa</groupId>
+            <artifactId>tiko-context</artifactId>
+            <version>0.0.1-SNAPSHOT</version>
+        </dependency>
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>

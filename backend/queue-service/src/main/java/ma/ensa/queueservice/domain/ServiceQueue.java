@@ -9,8 +9,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.ManyToOne;
 
 /**
- * One line inside an establishment ("Dépôt de dossier", "Retrait de documents").
- * Ticket numbers are handed out from {@link #lastNumber}, so taking a ticket must lock the row.
+ * One line inside a site ("Accueil", "Résultats"). Ticket numbers come from {@link #lastNumber},
+ * so taking a ticket must lock the row. The organization and site are those of the site anchor.
  */
 @Entity
 public class ServiceQueue {
@@ -22,28 +22,34 @@ public class ServiceQueue {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     private Establishment establishment;
 
+    @Column(name = "organization_id", length = 64, nullable = false)
+    private String organizationId;
+
+    @Column(name = "site_id", length = 64, nullable = false)
+    private String siteId;
+
     private String name;
     // letter in front of the ticket number: A-042
     private String prefix;
     private int avgServiceMinutes;
-    // the counter that serves this queue, shown to the client when called
+    // the counter that serves this queue, shown to the customer when called
     private String counter;
     private int lastNumber;
 
-    // null on rows created before Slice 1; isOpen() treats null as open until backfill runs.
-    @Column(name = "is_open")
-    private Boolean open;
+    @Column(name = "is_open", nullable = false)
+    private boolean open = true;
 
     protected ServiceQueue() {
     }
 
-    public ServiceQueue(Establishment establishment, String name, String prefix, int avgServiceMinutes, String counter) {
-        this.establishment = establishment;
+    public ServiceQueue(Establishment site, String name, String prefix, int avgServiceMinutes, String counter) {
+        this.establishment = site;
+        this.organizationId = site.getOrganizationId();
+        this.siteId = site.getSiteId();
         this.name = name;
         this.prefix = prefix;
         this.avgServiceMinutes = avgServiceMinutes;
         this.counter = counter;
-        this.open = true;
     }
 
     public int nextNumber() {
@@ -51,15 +57,7 @@ public class ServiceQueue {
     }
 
     public boolean isOpen() {
-        return open == null || open;
-    }
-
-    public boolean ensureOpen() {
-        if (open == null) {
-            open = true;
-            return true;
-        }
-        return false;
+        return open;
     }
 
     public void setOpen(boolean open) {
@@ -74,7 +72,8 @@ public class ServiceQueue {
     }
 
     public Long getId() { return id; }
-    public Establishment getEstablishment() { return establishment; }
+    public String getOrganizationId() { return organizationId; }
+    public String getSiteId() { return siteId; }
     public String getName() { return name; }
     public String getPrefix() { return prefix; }
     public int getAvgServiceMinutes() { return avgServiceMinutes; }

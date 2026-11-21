@@ -2,15 +2,11 @@ package ma.ensa.appointmentservice.domain;
 
 import org.springframework.data.jpa.repository.JpaRepository;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+/** Every query here is filtered by row-level security: only the caller's organization and sites. */
 public interface AppointmentRepository extends JpaRepository<Appointment, UUID> {
 
-    boolean existsByOwnerSubjectAndStartsAtAndStatus(String ownerSubject, Instant startsAt, AppointmentStatus status);
-
-    List<Appointment> findByOwnerSubjectOrderByStartsAtDesc(String ownerSubject);
-
-    List<Appointment> findByEstablishmentIdOrderByStartsAtAsc(String establishmentId);
+    List<Appointment> findBySiteIdOrderByStartsAtAsc(String siteId);
 }
