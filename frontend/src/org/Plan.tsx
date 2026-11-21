@@ -5,6 +5,8 @@ import { formatDate, formatDay, formatTime, useT, type TKey } from '../i18n';
 import { useApi } from '../shared/use-api';
 import { Button, ErrorNote, LockedBadge, Pill, PrototypeTag, planName, type Tone } from '../shared/ui';
 import { LockedPanel, hasModule, useOrg } from './OrgSpace';
+import { canChangePlan, canPayNow } from './billing-rules';
+import { DowngradeChoicePanel } from './DowngradeChoice';
 
 export const STATUS_TONE: Record<OrgStatus, Tone> = { PENDING_PAYMENT: 'amber', ACTIVE: 'green', PAST_DUE: 'amber', SUSPENDED: 'red', CANCELLED: 'gray' };
 
@@ -15,14 +17,15 @@ export function PlanPage() {
   const [error, setError] = useState<unknown>(null);
   const [change, setChange] = useState<PlanChange | null>(null);
   const [paying, setPaying] = useState(false);
-  const blocked = org.status === 'PAST_DUE' || org.status === 'SUSPENDED';
-  const canPay = org.status === 'PAST_DUE' || org.status === 'SUSPENDED';
+  const blocked = !canChangePlan(org);
+  const canPay = canPayNow(org);
 
   const choose = (code: PlanCode) => { setError(null); setChange(null); api.changePlan(code).then(setChange).catch(setError); };
   const pay = () => { setError(null); setPaying(true); api.payNow().catch(e => { setError(e); setPaying(false); }); };
 
   return (
     <>
+      {org.status !== 'SUSPENDED' && <DowngradeChoicePanel />}
       <ErrorNote error={error} />
       <div className="offer-page">
         <div className="offer-card soft-card">
@@ -52,7 +55,7 @@ export function PlanPage() {
             <p>{t(`plan.${p.code}.tagline` as TKey)}</p>
             {p.code === plan.code
               ? <Pill>{t('org.plan.yourPlan')}</Pill>
-              : <button className="btn-light" onClick={() => choose(p.code)}>{t(p.rank > plan.rank ? 'org.plan.upgrade' : 'org.plan.downgrade')}</button>}
+              : <button className="btn-light" disabled={blocked} onClick={() => choose(p.code)}>{t(p.rank > plan.rank ? 'org.plan.upgrade' : 'org.plan.downgrade')}</button>}
           </article>
         ))}
       </div>
@@ -73,7 +76,7 @@ export function AuditPage() {
       <table>
         <thead><tr><th>{t('org.audit.when')}</th><th>{t('org.audit.actor')}</th><th>{t('org.audit.action')}</th><th>{t('org.audit.detail')}</th></tr></thead>
         <tbody>
-          {(entries.data ?? []).map(a => <tr key={a.id}><td className="table-time">{formatDate(a.at, 'short')} {formatTime(a.at)}</td><td>{a.actor}</td><td>{a.action}</td><td>{a.detail}</td></tr>)}
+          {(entries.data ?? []).map(a => <tr key={a.id}><td className="table-time">{formatDate(a.at, 'short')} {formatTime(a.at)}</td><td>{a.actor}</td><td>{t(`audit.${a.code}` as TKey)}</td><td>{a.detail}</td></tr>)}
         </tbody>
       </table>
     </div>

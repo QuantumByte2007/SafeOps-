@@ -9,6 +9,7 @@ import { ArrowRight, CalendarDays, Check, CheckCircle2, Clock3, MapPin, ShieldCh
 import { api, type OrgType, type Ticket } from '../api';
 import { VocabularyProvider, errorText, formatDate, formatTime, useT } from '../i18n';
 import { useApi } from '../shared/use-api';
+import { addDays, casablancaTime, today } from '../clock';
 import { Brand, ConfirmDialog, ErrorNote, Pill, PrototypeTag } from '../shared/ui';
 
 function CustomerShell({ children }: { children: ReactNode }) {
@@ -143,7 +144,6 @@ function TicketContent({ ticket }: { ticket: Ticket }) {
 // ---------------------------------------------------------------- appointment by email (/q/:code/rdv)
 
 const SLOTS = ['09:00', '09:30', '10:00', '10:30', '11:00', '14:00', '14:30', '15:00'];
-const localDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 export function BookingPage({ code }: { code: string }) {
   const queue = useApi(() => api.publicQueue(code), [code]);
@@ -154,8 +154,8 @@ export function BookingPage({ code }: { code: string }) {
 
 function BookingContent({ code, siteName, queueName }: { code: string; siteName: string; queueName: string }) {
   const t = useT();
-  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
-  const [day, setDay] = useState(localDay(tomorrow));
+  // days and slots are Casablanca wall-clock times, whatever the phone's time zone
+  const [day, setDay] = useState(() => addDays(today(), 1));
   const [slot, setSlot] = useState(SLOTS[1]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -166,7 +166,7 @@ function BookingContent({ code, siteName, queueName }: { code: string; siteName:
     setBusy(true); setError(null);
     api.bookAppointment(code, {
       email: String(data.get('email') ?? ''), name: String(data.get('name') ?? ''), reason: String(data.get('reason') ?? ''),
-      startsAt: new Date(`${day}T${slot}:00`).toISOString(),
+      startsAt: casablancaTime(day, slot),
     }).then(booking => setLink(booking.manageLink)).catch(setError).finally(() => setBusy(false));
   };
   if (link) {
@@ -190,7 +190,7 @@ function BookingContent({ code, siteName, queueName }: { code: string; siteName:
         <div className="label">{siteName} · {queueName}</div>
         <h2>{t('customer.booking.title')}</h2>
         <p className="muted">{t('customer.booking.text')}</p>
-        <label className="appointment-field">{t('customer.booking.date')}<input type="date" min={localDay(new Date())} value={day} onChange={e => setDay(e.target.value)} required /></label>
+        <label className="appointment-field">{t('customer.booking.date')}<input type="date" min={today()} value={day} onChange={e => setDay(e.target.value)} required /></label>
         <div className="slots-row">{SLOTS.map(time => <button type="button" key={time} onClick={() => setSlot(time)} className={`slot ${slot === time ? 'selected' : ''}`}>{time}</button>)}</div>
         <label className="appointment-field">{t('customer.booking.name')}<input name="name" required maxLength={60} /></label>
         <label className="appointment-field">{t('customer.booking.email')}<input name="email" type="email" required placeholder={t('customer.booking.emailPlaceholder')} /></label>

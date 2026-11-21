@@ -7,7 +7,8 @@ import { useState } from 'react';
 import { useLocation } from 'wouter';
 import { Building2, CalendarClock, History, Lock, ShieldCheck } from 'lucide-react';
 import { api, type PlatformOrg } from '../api';
-import { LOCALE, errorText, formatDate, formatDay, formatTime, useT, type TKey } from '../i18n';
+import { errorText, formatDate, formatDay, formatTime, formatToday, useT, type TKey } from '../i18n';
+import { filterAudit } from './audit-filter';
 import { useApi } from '../shared/use-api';
 import { Brand, ConfirmDialog, ErrorNote, Pill, PrototypeTag, StatTile, planName } from '../shared/ui';
 import { Screen } from '../org/OrgSpace';
@@ -45,7 +46,7 @@ export function PlatformConsole({ page }: { page: string }) {
       <main className="tenant-main">
         <header className="tenant-topbar">
           <div className="crumb"><span>{t('platform.eyebrow')}</span></div>
-          <div className="topbar-right"><PrototypeTag /><span className="today-label">{new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' })}</span></div>
+          <div className="topbar-right"><PrototypeTag /><span className="today-label">{formatToday()}</span></div>
         </header>
         <section className="tenant-content">
           {readOnly && <div className="status-banner amber" data-testid="support-read-only"><Lock size={18} /><span>{t('platform.readOnly')}</span></div>}
@@ -157,7 +158,7 @@ function AuditLog() {
   if (entries.error) return <p className="safe-note" role="alert">{errorText(t, entries.error)}</p>;
   const all = entries.data ?? [];
   const orgs = [...new Map(all.map(e => [e.orgId, e.orgName])).entries()];
-  const rows = all.filter(e => (!orgId || e.orgId === orgId) && (!onlyRefused || e.action === 'Transition refusée'));
+  const rows = filterAudit(all, { orgId, onlyRefused });
   return (
     <>
       <div className="filter-bar soft-card">
@@ -173,8 +174,8 @@ function AuditLog() {
           <thead><tr><th>{t('org.audit.when')}</th><th>{t('platform.org')}</th><th>{t('org.audit.actor')}</th><th>{t('org.audit.action')}</th><th>{t('org.audit.detail')}</th></tr></thead>
           <tbody>
             {rows.length ? rows.map(a => (
-              <tr key={a.id} className={a.action === 'Transition refusée' ? 'refused-row' : ''}>
-                <td className="table-time">{formatDate(a.at, 'short')} {formatTime(a.at)}</td><td>{a.orgName}</td><td>{a.actor}</td><td>{a.action}</td><td>{a.detail}</td>
+              <tr key={a.id} className={a.code === 'TRANSITION_REFUSED' ? 'refused-row' : ''}>
+                <td className="table-time">{formatDate(a.at, 'short')} {formatTime(a.at)}</td><td>{a.orgName}</td><td>{a.actor}</td><td>{t(`audit.${a.code}` as TKey)}</td><td>{a.detail}</td>
               </tr>
             )) : <tr><td colSpan={5} className="muted">{t('platform.audit.empty')}</td></tr>}
           </tbody>

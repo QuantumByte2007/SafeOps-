@@ -52,11 +52,15 @@ export type Organization = {
   /** ISO date (yyyy-mm-dd) of the next payment. */
   dueDate: string | null;
   createdAt: string;
+  /** After a downgrade over the new limits: the ORG_ADMIN must choose what stays active. */
+  selectionRequired: boolean;
 };
 
 export type Site = {
   id: string; orgId: string; name: string; city: string; address: string;
   shortName: string; color: string; tint: string; opensAt: string; closesAt: string;
+  /** Kept after a downgrade but not active: visible, no writes, closed to customers. */
+  readOnly: boolean;
 };
 export type SiteInput = Pick<Site, 'name' | 'city' | 'address' | 'shortName' | 'opensAt' | 'closesAt'> & { color?: string; tint?: string };
 
@@ -77,7 +81,7 @@ export type Ticket = {
   /** True when the organization is not active: the ticket can be read, not changed. */
   readOnly: boolean;
 };
-export type Counter = { queue: Queue; current: Ticket | null; waiting: Ticket[]; otherQueues: Queue[] };
+export type Counter = { queue: Queue; current: Ticket | null; waiting: Ticket[]; otherQueues: Queue[]; readOnly: boolean };
 
 export type AppointmentStatus = 'BOOKED' | 'CANCELLED' | 'COMPLETED' | 'NO_SHOW';
 export type Appointment = {
@@ -86,13 +90,20 @@ export type Appointment = {
   orgType: OrgType; readOnly: boolean;
 };
 
-export type StaffMember = { id: string; name: string; email: string; role: Role; siteIds: string[]; active: boolean; you: boolean };
+export type StaffMember = { id: string; name: string; email: string; role: Role; siteIds: string[]; active: boolean; readOnly: boolean; you: boolean };
 export type StaffInput = { name: string; email: string; role: Role; siteIds: string[] };
 
-export type AuditEntry = { id: string; at: string; actor: string; action: string; detail: string };
+/** What happened, as a stable code. The sentence shown comes from the dictionary (audit.<code>). */
+export const AUDIT_CODES = [
+  'ORG_CREATED', 'PAYMENT_RECEIVED', 'STRIPE_EVENT_IGNORED', 'STATUS_CHANGED', 'STATUS_FORCED', 'TRANSITION_REFUSED',
+  'SUSPENSION_REASON_CHANGED', 'SITE_CREATED', 'SITE_UPDATED', 'STAFF_INVITED', 'STAFF_DEACTIVATED', 'STAFF_REACTIVATED',
+  'PLAN_UPGRADED', 'PLAN_DOWNGRADE_SCHEDULED', 'PLAN_DOWNGRADE_APPLIED', 'SELECTION_REQUIRED', 'SELECTION_CONFIRMED',
+] as const;
+export type AuditCode = (typeof AUDIT_CODES)[number];
+export type AuditEntry = { id: string; at: string; actor: string; code: AuditCode; detail: string };
 
 export type Session = {
-  user: { name: string; initials: string; role: Role; siteIds: string[] };
+  user: { name: string; initials: string; role: Role; siteIds: string[]; readOnly: boolean };
   org: Organization;
   plan: Plan;
 };
@@ -100,6 +111,13 @@ export type Session = {
 export type Dashboard = { waiting: number; servedToday: number; appointmentsToday: number; openQueues: number };
 
 export type PlanChange = { effective: 'NOW' | 'NEXT_DUE_DATE'; plan: PlanCode; date: string };
+
+/** After a downgrade: which sites and staff stay active within the new limits. */
+export type DowngradeChoice = {
+  required: boolean; plan: PlanCode; maxSites: number | null; maxStaff: number | null;
+  sites: { id: string; name: string; readOnly: boolean }[];
+  staff: { id: string; name: string; role: Role; readOnly: boolean; you: boolean }[];
+};
 
 // ---------------------------------------------------------------- public (customers, no account)
 
@@ -138,10 +156,12 @@ export type Scenario = { plan: PlanCode; status: OrgStatus; suspensionReason: Su
 // ---------------------------------------------------------------- errors
 
 /** Same shape the real server will use: an HTTP status and a stable code the screens translate. */
-export type ErrorCode =
-  | 'MODULE_LOCKED' | 'PLAN_LIMIT' | 'ORG_SUSPENDED' | 'ORG_NOT_ACTIVE' | 'FORBIDDEN' | 'NOT_FOUND'
-  | 'SERVICE_UNAVAILABLE' | 'LAST_ADMIN' | 'PLAN_CHANGE_BLOCKED' | 'APPOINTMENT_LIMIT' | 'QUEUE_CLOSED'
-  | 'SLOT_TAKEN' | 'INVALID' | 'READ_ONLY' | 'ALREADY_WAITING' | 'TRANSITION_REFUSED';
+export const ERROR_CODES = [
+  'MODULE_LOCKED', 'PLAN_LIMIT', 'ORG_SUSPENDED', 'ORG_NOT_ACTIVE', 'FORBIDDEN', 'NOT_FOUND',
+  'SERVICE_UNAVAILABLE', 'LAST_ADMIN', 'PLAN_CHANGE_BLOCKED', 'APPOINTMENT_LIMIT', 'QUEUE_CLOSED',
+  'SLOT_TAKEN', 'INVALID', 'READ_ONLY', 'TRANSITION_REFUSED',
+] as const;
+export type ErrorCode = (typeof ERROR_CODES)[number];
 
 export class ApiError extends Error {
   constructor(public status: number, public code: ErrorCode) { super(code); }
@@ -182,6 +202,8 @@ export const api = {
   setStaffActive: (id: string, active: boolean) => memory.call(() => memory.setStaffActive(id, active)),
   audit: () => memory.call(memory.audit),
   changePlan: (plan: PlanCode) => memory.call(() => memory.changePlan(plan)),
+  downgradeChoice: () => memory.call(memory.downgradeChoice),
+  confirmChoice: (siteIds: string[], staffIds: string[]) => memory.call(() => memory.confirmChoice(siteIds, staffIds)),
   payNow: () => memory.call(memory.payNow),
 
   // public customer pages: reached by QR code or link, no account, no organization id sent

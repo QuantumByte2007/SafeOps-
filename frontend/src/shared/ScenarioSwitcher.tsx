@@ -10,6 +10,7 @@ import { ORG_STATUSES, ORG_TYPES, PLAN_CODES, ROLES, api, type Scenario } from '
 import { useT, type TKey } from '../i18n';
 import { useApi } from './use-api';
 import { planName } from './ui';
+import { canChangePlan } from '../org/billing-rules';
 
 const STORAGE_KEY = 'tiko-prototype-panel-open';
 const readOpen = () => { try { return localStorage.getItem(STORAGE_KEY) === '1'; } catch { return false; } };
@@ -41,9 +42,10 @@ export function ScenarioSwitcher() {
             </select>
           </label>
           <label>{t('proto.panel.plan')}
-            <select value={s.plan} onChange={e => set({ plan: e.target.value as Scenario['plan'] })} data-testid="scenario-plan">
+            <select value={s.plan} disabled={!canChangePlan(s)} onChange={e => set({ plan: e.target.value as Scenario['plan'] })} data-testid="scenario-plan">
               {PLAN_CODES.map(code => <option key={code} value={code}>{planName(t, code)}</option>)}
             </select>
+            {!canChangePlan(s) && <small className="proto-switcher-hint">{t('proto.panel.planBlocked')}</small>}
           </label>
           <label>{t('proto.panel.status')}
             <select value={s.status} onChange={e => set({ status: e.target.value as Scenario['status'] })} data-testid="scenario-status">

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowRight, Building2, MapPin, Plus } from 'lucide-react';
 import { api, type Site, type SiteInput } from '../api';
 import { useT } from '../i18n';
-import { ErrorNote, LockedBadge, Modal, lowestPlanWith } from '../shared/ui';
+import { ErrorNote, LockedBadge, Modal, Pill, lowestPlanWith } from '../shared/ui';
 import { PageTools, hasModule, useOrg } from './OrgSpace';
 
 /** Sites of the organization. Their status is not here: only the platform changes a status. */
@@ -29,7 +29,7 @@ export function SitesPage() {
   return (
     <>
       <PageTools>
-        <div className="filter-date"><Building2 size={15} /> {t('org.sites.usage', { used: sites.length, max: max === null ? t('common.unlimited') : max })}</div>
+        <div className="filter-date"><Building2 size={15} /> {t('org.sites.usage', { used: sites.filter(s => !s.readOnly).length, max: max === null ? t('common.unlimited') : max })}</div>
         <button className="btn-teal" onClick={() => { setError(null); setEditing('new'); }}><Plus size={16} /> {t('org.sites.create')}</button>
       </PageTools>
       <div className="sites-grid">
@@ -37,10 +37,11 @@ export function SitesPage() {
           <article className="site-card soft-card" key={site.id}>
             <div className="site-art" style={{ background: `linear-gradient(135deg,${site.tint},#f7f7f2)`, color: site.color }}><Building2 size={26} /></div>
             <div className="site-card-content">
+              {site.readOnly && <Pill tone="amber">{t('org.readOnly')}</Pill>}
               <h2>{site.name}</h2>
               <p><MapPin size={14} /> {site.address}, {site.city}</p>
               <span>{t('org.sites.hours', { from: site.opensAt, to: site.closesAt })}</span>
-              <div className="drawer-actions"><button className="text-link" onClick={() => { setError(null); setEditing(site); }}>{t('org.sites.edit')} <ArrowRight size={14} /></button></div>
+              <div className="drawer-actions"><button className="text-link" disabled={site.readOnly} onClick={() => { setError(null); setEditing(site); }}>{t('org.sites.edit')} <ArrowRight size={14} /></button></div>
             </div>
           </article>
         ))}

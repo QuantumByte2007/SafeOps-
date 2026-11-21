@@ -46,7 +46,7 @@ export function TeamPage() {
                 <td><span className="table-avatar">{m.name.slice(0, 2).toUpperCase()}</span>{m.name}{m.you && <small className="cell-sub">{t('org.team.you')}</small>}<small className="cell-sub">{m.email}</small></td>
                 <td>{t(`role.${m.role}` as TKey)}</td>
                 <td>{m.role === 'ORG_ADMIN' ? t('org.team.allSites') : m.siteIds.map(siteName).join(', ')}</td>
-                <td><Pill tone={m.active ? 'green' : 'amber'}>{t(m.active ? 'org.team.active' : 'org.team.inactive')}</Pill></td>
+                <td><Pill tone={m.active && !m.readOnly ? 'green' : 'amber'}>{t(!m.active ? 'org.team.inactive' : m.readOnly ? 'org.readOnly' : 'org.team.active')}</Pill></td>
                 {isAdmin && <td>{!m.you && <button className="text-link" onClick={() => { setError(null); api.setStaffActive(m.id, !m.active).catch(setError); }}>{t(m.active ? 'org.team.deactivate' : 'org.team.reactivate')}</button>}</td>}
               </tr>
             ))}

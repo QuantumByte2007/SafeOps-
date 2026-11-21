@@ -18,7 +18,26 @@ Without Node, with Docker only (from this `frontend` folder):
 docker run --rm -it -p 5173:5173 -v "${PWD}:/app" -v /app/node_modules -w /app node:26-alpine sh -c "npm ci && npx vite --host 0.0.0.0"
 ```
 
-Then open http://localhost:5173. Checks: `npm run typecheck`, `npm run build`.
+Then open http://localhost:5173.
+
+## Checks
+
+| Command | What it proves |
+|---|---|
+| `npm run typecheck` | TypeScript types |
+| `npm run build` | production build |
+| `npm test` | the rules, run against `api.ts` (Vitest): downgrade, plan blocks, Casablanca clock, pay button, audit and error codes |
+| `npm run test:mobile` | public customer pages at 375 px (Playwright, Chromium): no sideways scroll, 44 px tap targets, no text under 12 px |
+
+Without Node, with Docker (from this folder):
+
+```bash
+docker run --rm -v "${PWD}:/app" -v tiko-fe-nm:/app/node_modules -w /app node:26-alpine sh -c "npm ci && npm run typecheck && npm test"
+docker run --rm -v "${PWD}:/app" -v tiko-fe-nm-pw:/app/node_modules -w /app mcr.microsoft.com/playwright:v1.49.1-jammy sh -c "npm ci && npm run test:mobile"
+```
+
+Dates: everything uses `src/clock.ts` (the date in Africa/Casablanca, from the time-zone data). Never
+read the browser's calendar (`getDate()`...) elsewhere: a test fails if you do.
 
 ## Where things are
 

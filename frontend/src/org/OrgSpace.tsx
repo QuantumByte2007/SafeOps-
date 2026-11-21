@@ -7,7 +7,8 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import { Link, useLocation } from 'wouter';
 import { TriangleAlert, ArrowLeft, Building2, CalendarDays, ChevronDown, ChevronRight, History, LayoutDashboard, List, Lock, Ticket, Users, Zap, type LucideIcon } from 'lucide-react';
 import { api, type ModuleCode, type Plan, type Role, type Session, type Site } from '../api';
-import { LOCALE, VocabularyProvider, errorText, formatDay, useT, type TKey } from '../i18n';
+import { VocabularyProvider, errorText, formatDay, formatToday, useT, type TKey } from '../i18n';
+import { addDays } from '../clock';
 import { useApi } from '../shared/use-api';
 import { Brand, LockedBadge, PrototypeTag, lowestPlanWith, planName } from '../shared/ui';
 import { DashboardPage } from './Dashboard';
@@ -99,11 +100,12 @@ function Shell({ page }: { page: string }) {
   const { session, plans, sites, site, setSiteId } = useOrg();
   const [switchOpen, setSwitchOpen] = useState(false);
   const role = session.user.role;
-  const suspended = session.org.status === 'SUSPENDED';
+  // suspended, or a downgrade waiting for the admin's choice: the admin only reaches the plan page
+  const restricted = session.org.status === 'SUSPENDED' || (session.org.selectionRequired && role === 'ORG_ADMIN');
   const items = NAV.filter(item => item.roles.includes(role));
-  const usableItem = (item: NavItem) => (!suspended || item.page === 'plan') && (!item.module || hasModule(session, item.module));
-  const current = items.find(item => item.page === page && (!suspended || item.page === 'plan'));
-  const fallback: Page = suspended ? 'plan' : 'dashboard';
+  const usableItem = (item: NavItem) => (!restricted || item.page === 'plan') && (!item.module || hasModule(session, item.module));
+  const current = items.find(item => item.page === page && (!restricted || item.page === 'plan'));
+  const fallback: Page = restricted ? 'plan' : 'dashboard';
 
   useEffect(() => { if (!current) navigate(`/app/${fallback}`, { replace: true }); }, [current, fallback, navigate]);
   if (!current) return null;
@@ -142,7 +144,7 @@ function Shell({ page }: { page: string }) {
       <main className="tenant-main">
         <header className="tenant-topbar">
           <div className="crumb"><span>{site?.name ?? session.org.name}</span><ChevronRight size={14} /><b>{title}</b></div>
-          <div className="topbar-right"><PrototypeTag /><span className="today-label">{new Date().toLocaleDateString(LOCALE, { weekday: 'long', day: 'numeric', month: 'long' })}</span><span className="tenant-profile">{session.user.initials}</span></div>
+          <div className="topbar-right"><PrototypeTag /><span className="today-label">{formatToday()}</span><span className="tenant-profile">{session.user.initials}</span></div>
         </header>
         <section className="tenant-content">
           <StatusBanner />
@@ -155,12 +157,16 @@ function Shell({ page }: { page: string }) {
 }
 
 function StatusBanner() {
+  return <><BillingBanner /><ReadOnlyBanner /></>;
+}
+
+function BillingBanner() {
   const t = useT();
   const { session } = useOrg();
   const { org, user } = session;
   if (org.status === 'PAST_DUE') {
     const due = org.dueDate ?? '';
-    const suspendOn = due ? new Date(new Date(`${due}T12:00:00`).getTime() + 3 * 86400000).toISOString().slice(0, 10) : '';
+    const suspendOn = due ? addDays(due, 3) : '';
     return (
       <div className="status-banner amber" data-testid="banner-past-due">
         <TriangleAlert size={18} />
@@ -172,6 +178,19 @@ function StatusBanner() {
   if (org.status === 'SUSPENDED') {
     return <div className="status-banner red" data-testid="banner-suspended"><Lock size={18} /><span>{t(org.suspensionReason === 'MANUAL' ? 'org.banner.suspendedManual' : 'org.banner.suspendedUnpaid')}</span></div>;
   }
+  return null;
+}
+
+/** After a downgrade over the limits: what is read-only, and who must choose. */
+function ReadOnlyBanner() {
+  const t = useT();
+  const { session, site } = useOrg();
+  const { org, user } = session;
+  if (org.selectionRequired && user.role === 'ORG_ADMIN') {
+    return <div className="status-banner amber" data-testid="banner-choose"><TriangleAlert size={18} /><span>{t('org.banner.chooseActive')}</span></div>;
+  }
+  if (user.readOnly) return <div className="status-banner amber" data-testid="banner-user-read-only"><Lock size={18} /><span>{t('org.banner.youReadOnly')}</span></div>;
+  if (site?.readOnly) return <div className="status-banner amber" data-testid="banner-site-read-only"><Lock size={18} /><span>{t('org.banner.siteReadOnly')}</span></div>;
   return null;
 }
 
