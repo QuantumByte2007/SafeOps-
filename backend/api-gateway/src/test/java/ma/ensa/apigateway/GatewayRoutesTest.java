@@ -24,32 +24,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class GatewayRoutesTest {
 
     private static final List<String> FRONTEND_PATHS = List.of(
-            "/api/establishments",
-            "/api/establishments/clinic",
-            "/api/tickets",
-            "/api/tickets/me",
-            "/api/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f",
-            "/api/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/cancel",
+            "/api/platform/plans",
+            "/api/platform/signup",
+            "/api/platform/me",
+            "/api/platform/sites",
+            "/api/platform/staff",
+            "/api/queues",
+            "/api/queues/1",
             "/api/queues/1/counter",
             "/api/queues/1/call-next",
             "/api/queues/1/status",
             "/api/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/served",
             "/api/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/no-show",
-            "/api/appointments/me",
+            "/api/site-hours/0f8fad5b-d9cb-469f-a165-70867728950e",
             "/api/appointments",
-            "/api/appointments/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/cancel",
-            "/api/profile/preferences",
-            "/api/notifications",
-            "/api/notifications/1/read",
-            "/api/staff/sites/clinic/staff");
-
-    private static final Map<String, String> EXPECTED_SERVICE_BY_ROUTE = Map.of(
-            "appointment-service", "appointment",
-            "profile-notification-service-profile", "profile",
-            "profile-notification-service-notifications", "notifications",
-            "queue-establishments", "queue",
-            "queue-tickets", "queue",
-            "queue-queues", "queue");
+            "/api/appointments/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/complete");
 
     private static Map<String, String> uriByRoute;
     private static Map<String, List<String>> patternsByRoute;
@@ -104,32 +93,23 @@ class GatewayRoutesTest {
 
     @Test
     void routesGoToTheExpectedServices() {
-        assertEquals(Set.of("appointment-service", "profile-notification-service-profile",
-                        "profile-notification-service-notifications", "queue-establishments", "queue-tickets",
-                        "queue-queues", "staff-admin"),
+        assertEquals(Set.of("appointment-service", "platform-service", "queue-tickets", "queue-queues", "queue-site-hours"),
                 uriByRoute.keySet());
         assertTrue(uriByRoute.get("appointment-service").contains("APPOINTMENT_SERVICE_URL"));
-        assertTrue(uriByRoute.get("profile-notification-service-profile").contains("PROFILE_SERVICE_URL"));
-        assertTrue(uriByRoute.get("profile-notification-service-notifications").contains("PROFILE_SERVICE_URL"));
-        assertTrue(uriByRoute.get("queue-establishments").contains("QUEUE_SERVICE_URL"));
+        assertTrue(uriByRoute.get("platform-service").contains("PLATFORM_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-tickets").contains("QUEUE_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-queues").contains("QUEUE_SERVICE_URL"));
-        assertTrue(uriByRoute.get("staff-admin").contains("STAFF_ADMIN_URL"));
+        assertTrue(uriByRoute.get("queue-site-hours").contains("QUEUE_SERVICE_URL"));
     }
 
+    /** Services that do not verify the signed context must not be reachable, nor backend-only paths. */
     @Test
-    void staffAdminPathsAreMappedOnlyToTheStaffAdminService() {
-        for (String path : List.of(
-                "/api/staff",
-                "/api/staff/sites/clinic/staff",
-                "/api/staff/sites/clinic/staff/0f8fad5b-d9cb-469f-a165-70867728950e/enabled")) {
-            List<String> routes = patternsByRoute.entrySet().stream()
-                    .filter(route -> route.getValue().stream().anyMatch(pattern -> matches(pattern, path)))
-                    .map(Map.Entry::getKey)
-                    .toList();
-            assertEquals(List.of("staff-admin"), routes, "path " + path + " must be routed to staff-admin only");
+    void unsignedServicesAndInternalPathsAreNotRouted() {
+        for (String path : List.of("/internal/context", "/api/internal/context", "/api/staff/sites/x/staff",
+                "/api/profile/preferences", "/api/notifications", "/api/establishments")) {
+            assertTrue(patternsByRoute.values().stream().flatMap(List::stream).noneMatch(pattern -> matches(pattern, path)),
+                    "path " + path + " must not be routed");
         }
-        assertTrue(uriByRoute.get("staff-admin").contains("STAFF_ADMIN_URL"));
     }
 
     @Test
@@ -140,12 +120,9 @@ class GatewayRoutesTest {
 
     @Test
     void basePathsHaveTheirOwnPatterns() {
-        assertEquals(Set.of("/api/tickets", "/api/tickets/**"), Set.copyOf(patternsByRoute.get("queue-tickets")));
-        assertEquals(Set.of("/api/establishments", "/api/establishments/**"),
-                Set.copyOf(patternsByRoute.get("queue-establishments")));
-        assertEquals(Set.of("/api/appointments", "/api/appointments/**"),
-                Set.copyOf(patternsByRoute.get("appointment-service")));
-        assertEquals(Set.of("/api/staff", "/api/staff/**"), Set.copyOf(patternsByRoute.get("staff-admin")));
+        assertEquals(Set.of("/api/queues", "/api/queues/**"), Set.copyOf(patternsByRoute.get("queue-queues")));
+        assertEquals(Set.of("/api/appointments", "/api/appointments/**"), Set.copyOf(patternsByRoute.get("appointment-service")));
+        assertEquals(Set.of("/api/platform/**"), Set.copyOf(patternsByRoute.get("platform-service")));
     }
 
     private static boolean matches(String pattern, String path) {

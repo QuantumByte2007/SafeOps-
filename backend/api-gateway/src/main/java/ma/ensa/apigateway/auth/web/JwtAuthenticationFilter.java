@@ -7,6 +7,9 @@ import jakarta.servlet.http.HttpServletResponse;
 import ma.ensa.apigateway.auth.AuthenticatedUser;
 import ma.ensa.apigateway.auth.InvalidTokenException;
 import ma.ensa.apigateway.auth.TokenAuthenticator;
+import ma.ensa.apigateway.context.CallerContextResolver;
+import ma.ensa.tiko.context.ContextSigner;
+import ma.ensa.tiko.context.TenantContext;
 import ma.ensa.apigateway.properties.JwtProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +26,7 @@ import org.springframework.web.util.pattern.PathPatternParser;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The gate. Every request either carries a token this gateway can verify, or matches one of
@@ -38,15 +42,26 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
      */
     public static final String PRINCIPAL = AuthenticatedUser.class.getName();
 
+    /** The caller context signed for this request. */
+    public static final String CONTEXT = TenantContext.class.getName();
+
     private static final String BEARER = "Bearer ";
 
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
+    /** The organization a user who belongs to several picks for this request. */
+    public static final String ORGANIZATION_CHOICE = "X-Tiko-Organization";
+
     private final TokenAuthenticator authenticator;
+    private final CallerContextResolver contexts;
+    private final ContextSigner signer;
     private final List<PathPattern> publicPaths;
 
-    public JwtAuthenticationFilter(TokenAuthenticator authenticator, JwtProperties properties) {
+    public JwtAuthenticationFilter(TokenAuthenticator authenticator, CallerContextResolver contexts, ContextSigner signer,
+                                   JwtProperties properties) {
         this.authenticator = authenticator;
+        this.contexts = contexts;
+        this.signer = signer;
         PathPatternParser parser = new PathPatternParser();
         this.publicPaths = properties.publicPaths().stream().map(parser::parse).toList();
     }
@@ -58,21 +73,45 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if (isPublic(request)) {
             // still wrapped: a public path must not be a way to smuggle in X-Auth-* headers
-            chain.doFilter(new AuthenticatedRequest(request, null), response);
+            chain.doFilter(new AuthenticatedRequest(request, Map.of()), response);
             return;
         }
 
         String token = bearerToken(request);
+        AuthenticatedUser user;
         try {
-            AuthenticatedUser user = authenticator.authenticate(token);
-            request.setAttribute(PRINCIPAL, user);
-            chain.doFilter(new AuthenticatedRequest(request, user), response);
-
+            user = authenticator.authenticate(token);
         } catch (InvalidTokenException e) {
             // the reason stays in the log; the caller is told no more than "invalid_token"
             log.debug("rejected {} {}: {}", request.getMethod(), request.getRequestURI(), e.getMessage());
             unauthorized(response, token == null ? null : "invalid_token");
+            return;
         }
+        request.setAttribute(PRINCIPAL, user);
+
+        TenantContext context;
+        try {
+            // organization, status, role and sites come from the platform database, on every request
+            context = contexts.resolve(user, request.getHeader(ORGANIZATION_CHOICE));
+        } catch (CallerContextResolver.PlatformUnavailableException e) {
+            log.warn("caller context unavailable: {}", e.getMessage());
+            refuse(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "PLATFORM_UNAVAILABLE");
+            return;
+        }
+        request.setAttribute(CONTEXT, context);
+        // signed for this method and path: the downstream service checks both
+        Map<String, String> signed = signer.sign(context, request.getMethod(), pathWithinApplication(request));
+        chain.doFilter(new AuthenticatedRequest(request, signed), response);
+    }
+
+    private static void refuse(HttpServletResponse response, int status, String code) throws IOException {
+        if (response.isCommitted()) {
+            return;
+        }
+        response.setStatus(status);
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.getWriter().write("{\"code\":\"" + code + "\",\"status\":" + status + "}");
     }
 
     private boolean isPublic(HttpServletRequest request) {

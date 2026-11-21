@@ -33,7 +33,7 @@ jobs:
       matrix:
         include:
           - image: api-gateway
-            context: backend/api-gateway
+            context: backend
             file: backend/api-gateway/Dockerfile
           - image: platform-service
             context: backend

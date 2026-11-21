@@ -238,15 +238,18 @@ services:
         condition: service_healthy
 
   api-gateway:
-    build: ./backend/api-gateway
+    build:
+      context: ./backend
+      dockerfile: api-gateway/Dockerfile
     environment:
       PROVIDER_URL: http://keycloak:8080
       PROVIDER_JWT_ISSUER: http://localhost:${KEYCLOAK_PORT}/realms/tiko
       PROVIDER_SELF_TEST: "true"
       QUEUE_SERVICE_URL: http://queue-service:8081
       APPOINTMENT_SERVICE_URL: http://appointment-service:8082
-      PROFILE_SERVICE_URL: http://profile-notification-service:8083
-      STAFF_ADMIN_URL: http://staff-admin:8084
+      PLATFORM_SERVICE_URL: http://platform-service:8085
+      # signs each request's caller context; the services check it
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
       SPRING_CONFIG_IMPORT: optional:file:/bootstrap/gateway.properties
     volumes:
       - gateway-secrets:/bootstrap:ro
@@ -270,9 +273,7 @@ services:
         condition: service_healthy
       appointment-service:
         condition: service_healthy
-      profile-notification-service:
-        condition: service_healthy
-      staff-admin:
+      platform-service:
         condition: service_healthy
 
   frontend:
