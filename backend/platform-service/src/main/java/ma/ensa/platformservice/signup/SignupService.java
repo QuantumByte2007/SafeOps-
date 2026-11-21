@@ -157,7 +157,7 @@ public class SignupService {
      * 1st of next month (Africa/Casablanca), the first month being paid pro rata.
      */
     public SignupStatus simulatedPayment(UUID signupId, String signupToken) {
-        if (!properties.payments().simulated()) {
+        if (!"auto".equals(properties.payments().provider()) && !"fake".equals(properties.payments().provider())) {
             throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
         }
         UUID organizationId = organizationOf(signupId, signupToken);
