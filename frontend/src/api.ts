@@ -32,22 +32,6 @@ export type Appointment = {
   status: AppointmentStatus;
   createdAt: string;
 };
-export type Preferences = {
-  subject: string;
-  sms: boolean;
-  email: boolean;
-  appointmentReminder: boolean;
-  language: string;
-};
-export type NotificationType = 'TURN_APPROACHING' | 'APPOINTMENT_REMINDER';
-export type Notification = {
-  id: string;
-  subject: string;
-  type: NotificationType;
-  message: string;
-  read: boolean;
-  createdAt: string;
-};
 export type StaffMember = {
   id: string;
   username: string;
@@ -91,8 +75,6 @@ export const api = {
   establishment: (id: string) => request<Establishment>(`/establishments/${encodeURIComponent(id)}`),
   updateEstablishment: (id: string, input: EstablishmentInput) =>
     put<Establishment>(`/establishments/${encodeURIComponent(id)}`, input),
-  setEstablishmentActive: (id: string, active: boolean) =>
-    put<Establishment>(`/establishments/${encodeURIComponent(id)}/status`, { active }),
   schedule: (id: string) => request<WeeklyHours[]>(`/establishments/${encodeURIComponent(id)}/hours`),
   replaceSchedule: (id: string, intervals: WeeklyHours[]) =>
     put<WeeklyHours[]>(`/establishments/${encodeURIComponent(id)}/hours`, { intervals }),
@@ -101,7 +83,6 @@ export const api = {
   updateQueue: (queueId: number, input: QueueInput) => put<Queue>(`/queues/${queueId}`, input),
   deleteQueue: (queueId: number) => request<void>(`/queues/${queueId}`, { method: 'DELETE' }),
   takeTicket: (queueId: number) => post<Ticket>('/tickets', { queueId }),
-  myTickets: () => request<Ticket[]>('/tickets/me'),
   ticket: (id: string) => request<Ticket>(`/tickets/${encodeURIComponent(id)}`),
   cancelTicket: (id: string) => post<Ticket>(`/tickets/${encodeURIComponent(id)}/cancel`),
   counter: (queueId: number) => request<Counter>(`/queues/${queueId}/counter`),
@@ -109,7 +90,6 @@ export const api = {
   callNext: (queueId: number) => post<Counter>(`/queues/${queueId}/call-next`),
   served: (ticketId: string) => post<Counter>(`/tickets/${encodeURIComponent(ticketId)}/served`),
   noShow: (ticketId: string) => post<Counter>(`/tickets/${encodeURIComponent(ticketId)}/no-show`),
-  appointments: () => request<Appointment[]>('/appointments/me'),
   createAppointment: (input: Pick<Appointment, 'establishmentId' | 'queueId' | 'startsAt' | 'reason'>) =>
     post<Appointment>('/appointments', input),
   cancelAppointment: (id: string) => post<Appointment>(`/appointments/${encodeURIComponent(id)}/cancel`),
@@ -117,10 +97,6 @@ export const api = {
     request<Appointment[]>(`/appointments?establishmentId=${encodeURIComponent(establishmentId)}`),
   completeAppointment: (id: string) => post<Appointment>(`/appointments/${encodeURIComponent(id)}/complete`),
   noShowAppointment: (id: string) => post<Appointment>(`/appointments/${encodeURIComponent(id)}/no-show`),
-  preferences: () => request<Preferences>('/profile/preferences'),
-  updatePreferences: (input: Omit<Preferences, 'subject'>) => put<Preferences>('/profile/preferences', input),
-  notifications: () => request<Notification[]>('/notifications'),
-  markNotificationRead: (id: string) => post<Notification>(`/notifications/${encodeURIComponent(id)}/read`),
   staff: (site: string) => request<StaffMember[]>(`/staff/sites/${encodeURIComponent(site)}/staff`),
   inviteStaff: (site: string, input: { username: string; email: string; firstName: string; lastName: string }) =>
     post<StaffInvitation>(`/staff/sites/${encodeURIComponent(site)}/staff`, input),
