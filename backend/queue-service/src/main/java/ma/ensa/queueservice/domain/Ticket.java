@@ -42,6 +42,10 @@ public class Ticket {
     @Enumerated(EnumType.STRING)
     private TicketStatus status;
 
+    private String customerEmail;
+    private boolean soonNotified;
+    private Long transferredFrom;
+
     private Instant createdAt;
     private Instant calledAt;
     private Instant closedAt;
@@ -64,6 +68,30 @@ public class Ticket {
 
     public boolean isActive() {
         return status == TicketStatus.WAITING || status == TicketStatus.CALLED;
+    }
+
+    /** Moves to another queue (TICKET_TRANSFER module): last in line there, with that queue's next number. */
+    public void transferTo(ServiceQueue target, int newNumber) {
+        if (status != TicketStatus.WAITING && status != TicketStatus.CALLED) {
+            throw new TicketTransitionException(code, status, TicketStatus.WAITING);
+        }
+        this.transferredFrom = queue.getId();
+        this.queue = target;
+        this.organizationId = target.getOrganizationId();
+        this.siteId = target.getSiteId();
+        this.number = newNumber;
+        this.code = "%s-%03d".formatted(target.getPrefix(), newNumber);
+        this.status = TicketStatus.WAITING;
+        this.calledAt = null;
+        this.soonNotified = false;
+    }
+
+    public void setCustomerEmail(String email) {
+        this.customerEmail = email;
+    }
+
+    public void markSoonNotified() {
+        this.soonNotified = true;
     }
 
     public void call() {
@@ -103,4 +131,8 @@ public class Ticket {
     public TicketStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getCalledAt() { return calledAt; }
+    public Instant getClosedAt() { return closedAt; }
+    public String getCustomerEmail() { return customerEmail; }
+    public boolean isSoonNotified() { return soonNotified; }
+    public Long getTransferredFrom() { return transferredFrom; }
 }

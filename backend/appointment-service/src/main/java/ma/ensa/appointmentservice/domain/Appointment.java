@@ -53,6 +53,12 @@ public class Appointment {
     @Column(name = "customer_name", length = 120)
     private String customerName;
 
+    @Column(name = "customer_email", length = 254)
+    private String customerEmail;
+
+    @Column(name = "reminder_sent_at")
+    private Instant reminderSentAt;
+
     protected Appointment() {
     }
 
@@ -71,6 +77,16 @@ public class Appointment {
     }
 
     public String getCustomerName() { return customerName; }
+    public String getCustomerEmail() { return customerEmail; }
+    public Instant getReminderSentAt() { return reminderSentAt; }
+
+    public void setCustomerEmail(String email) {
+        this.customerEmail = email;
+    }
+
+    public void markReminded(Instant at) {
+        this.reminderSentAt = at;
+    }
 
     /** Only a BOOKED appointment can be closed (served or no-show). */
     void close(AppointmentStatus outcome) {

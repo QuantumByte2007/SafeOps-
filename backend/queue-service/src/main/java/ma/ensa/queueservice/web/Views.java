@@ -35,7 +35,25 @@ public final class Views {
                                    long estimatedWaitMinutes, Instant createdAt, Instant calledAt, boolean readOnly) {
     }
 
-    public record TakeTicketRequest(@Size(max = 80) String name) {
+    /** email: optional, for "bientôt votre tour" (sent only when the organization's plan has REMINDERS). */
+    public record TakeTicketRequest(@Size(max = 80) String name, @jakarta.validation.constraints.Email @Size(max = 254) String email) {
+    }
+
+    public record TransferRequest(@NotNull Long toQueueId) {
+    }
+
+    /** Simple statistics (every plan): today, Africa/Casablanca. */
+    public record SimpleStats(String day, long waiting, long servedToday, long noShowToday, long cancelledToday, long ticketsToday) {
+    }
+
+    public record DayStats(String day, long tickets, long served, long noShow, long cancelled, Long averageWaitMinutes) {
+    }
+
+    public record QueueStats(Long queueId, String queueName, long tickets, long served, Long averageWaitMinutes) {
+    }
+
+    /** Full statistics (FULL_STATS module): per day and per queue over a period, busiest hour. */
+    public record FullStats(String from, String to, List<DayStats> days, List<QueueStats> queues, Integer busiestHour) {
     }
 
     public record TicketView(UUID id, String code, TicketStatus status, Long queueId, String queueName, String counter,

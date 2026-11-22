@@ -41,6 +41,21 @@ public class AppointmentController {
         return service.book(request);
     }
 
+    @Module(Module.EXPORT)
+    @GetMapping(value = "/export", produces = "text/csv")
+    public org.springframework.http.ResponseEntity<String> export(@org.springframework.web.bind.annotation.RequestParam String siteId) {
+        return org.springframework.http.ResponseEntity.ok()
+                .header(org.springframework.http.HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=appointments.csv")
+                .contentType(org.springframework.http.MediaType.parseMediaType("text/csv;charset=UTF-8")).body(service.exportCsv(siteId));
+    }
+
+    /** Every plan: an organization can always take all its data (before a cancellation). */
+    @Module(Module.NONE)
+    @GetMapping("/export/full")
+    public List<java.util.Map<String, Object>> exportFull() {
+        return service.exportFull();
+    }
+
     @Module(Module.NONE)
     @PostMapping("/{id}/complete")
     public AppointmentView complete(@PathVariable UUID id) {

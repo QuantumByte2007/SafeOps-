@@ -9,4 +9,10 @@ import java.util.UUID;
 public interface AppointmentRepository extends JpaRepository<Appointment, UUID> {
 
     List<Appointment> findBySiteIdOrderByStartsAtAsc(String siteId);
+
+    List<Appointment> findAllByOrderByStartsAtAsc();
+
+    /** For the reminder job only (REMINDER_JOB context): booked, with an e-mail, not reminded yet, starting soon. */
+    List<Appointment> findByStatusAndReminderSentAtIsNullAndCustomerEmailIsNotNullAndStartsAtBetween(
+            AppointmentStatus status, java.time.Instant from, java.time.Instant to);
 }

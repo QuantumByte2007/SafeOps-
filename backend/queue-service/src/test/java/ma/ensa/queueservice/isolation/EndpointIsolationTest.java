@@ -74,9 +74,9 @@ class EndpointIsolationTest {
     static final Target A2 = new Target("org-a", "site-a2", 102, uuid(3), uuid(4));
     static final Target B1 = new Target("org-b", "site-b1", 103, uuid(5), uuid(6));
 
-    static final TenantContext ADMIN_A = new TenantContext("admin-a", "admin@a.test", "org-a", "ACTIVE", "ORG_ADMIN", List.of("site-a1", "site-a2"), false);
-    static final TenantContext MANAGER_A1 = new TenantContext("manager-a1", "manager@a.test", "org-a", "ACTIVE", "MANAGER", List.of("site-a1"), false);
-    static final TenantContext AGENT_A1 = new TenantContext("agent-a1", "agent@a.test", "org-a", "ACTIVE", "AGENT", List.of("site-a1"), false);
+    static final TenantContext ADMIN_A = new TenantContext("admin-a", "admin@a.test", "org-a", "ACTIVE", "ORG_ADMIN", List.of("site-a1", "site-a2"), false, List.of("MANAGER_ROLE", "TICKET_TRANSFER", "BRANDING", "EXPORT", "REMINDERS", "FULL_STATS", "AUDIT"));
+    static final TenantContext MANAGER_A1 = new TenantContext("manager-a1", "manager@a.test", "org-a", "ACTIVE", "MANAGER", List.of("site-a1"), false, List.of("MANAGER_ROLE", "TICKET_TRANSFER", "BRANDING", "EXPORT", "REMINDERS", "FULL_STATS", "AUDIT"));
+    static final TenantContext AGENT_A1 = new TenantContext("agent-a1", "agent@a.test", "org-a", "ACTIVE", "AGENT", List.of("site-a1"), false, List.of("MANAGER_ROLE", "TICKET_TRANSFER", "BRANDING", "EXPORT", "REMINDERS", "FULL_STATS", "AUDIT"));
 
     static final String QUEUE_BODY = "{\"name\":\"Renamed\",\"prefix\":\"Z\",\"avgServiceMinutes\":3,\"counter\":\"P9\"}";
 
@@ -93,6 +93,12 @@ class EndpointIsolationTest {
             entry("POST /api/tickets/{id}/served", t -> post("/api/tickets/" + t.calledTicket() + "/served")),
             entry("POST /api/tickets/{id}/no-show", t -> post("/api/tickets/" + t.calledTicket() + "/no-show")),
             entry("GET /api/site-hours/{siteId}", t -> get("/api/site-hours/" + t.site())),
+            entry("POST /api/tickets/{id}/transfer", t -> post("/api/tickets/" + t.waitingTicket() + "/transfer").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"toQueueId\":" + t.queue() + "}")),
+            entry("GET /api/tickets/export", t -> get("/api/tickets/export").param("siteId", t.site()).param("from", "2026-11-01").param("to", "2026-11-30")),
+            entry("GET /api/export/full", t -> get("/api/export/full")),
+            entry("GET /api/stats", t -> get("/api/stats").param("siteId", t.site())),
+            entry("GET /api/stats/full", t -> get("/api/stats/full").param("siteId", t.site()).param("from", "2026-11-01").param("to", "2026-11-30")),
             entry("PUT /api/site-hours/{siteId}", t -> put("/api/site-hours/" + t.site()).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"intervals\":[{\"dayOfWeek\":2,\"opensAt\":\"09:00\",\"closesAt\":\"10:00\"}]}")));
 
@@ -158,7 +164,7 @@ class EndpointIsolationTest {
         for (String endpoint : CASES.keySet()) {
             resetData();
             MvcResult result = mvc.perform(CASES.get(endpoint).apply(B1).with(signedAs(ADMIN_A))).andReturn();
-            assertRefusedOrEmpty(endpoint, result);
+            assertRefusedOrEmpty(endpoint, result, B1);
             assertThat(snapshot(B1.site())).as(endpoint + " left organization B untouched").isEqualTo(before);
         }
     }
@@ -170,7 +176,7 @@ class EndpointIsolationTest {
             for (String endpoint : CASES.keySet()) {
                 resetData();
                 MvcResult result = mvc.perform(CASES.get(endpoint).apply(A2).with(signedAs(caller))).andReturn();
-                assertRefusedOrEmpty(caller.role() + " " + endpoint, result);
+                assertRefusedOrEmpty(caller.role() + " " + endpoint, result, A2);
                 assertThat(snapshot(A2.site())).as(caller.role() + " " + endpoint + " left site A2 untouched").isEqualTo(before);
             }
         }
@@ -183,7 +189,13 @@ class EndpointIsolationTest {
                 resetData();
                 MvcResult result = mvc.perform(CASES.get(endpoint).apply(A1).with(signedAs(caller))).andReturn();
                 int status = result.getResponse().getStatus();
-                if (endpoint.equals("DELETE /api/queues/{id}")) {
+                if (endpoint.equals("POST /api/tickets/{id}/transfer")) {
+                    // reached the ticket, refused by the rule: it is already in that queue
+                    assertThat(result.getResponse().getContentAsString()).as(endpoint).contains("INVALID");
+                } else if (endpoint.equals("GET /api/export/full") && caller == MANAGER_A1) {
+                    // the full export is the ORG_ADMIN's
+                    assertThat(status).as(endpoint).isEqualTo(403);
+                } else if (endpoint.equals("DELETE /api/queues/{id}")) {
                     // reached the queue and refused by the business rule: it has tickets
                     assertThat(result.getResponse().getContentAsString()).as(endpoint).contains("QUEUE_HAS_TICKETS");
                 } else {
@@ -242,11 +254,15 @@ class EndpointIsolationTest {
         };
     }
 
-    static void assertRefusedOrEmpty(String what, MvcResult result) throws Exception {
+    static void assertRefusedOrEmpty(String what, MvcResult result, Target victim) throws Exception {
         int status = result.getResponse().getStatus();
         String body = result.getResponse().getContentAsString();
         boolean refused = status == 403 || status == 404;
-        boolean sawNothing = "GET".equals(result.getRequest().getMethod()) && status == 200 && "[]".equals(body);
+        // a read may answer 200 when nothing of the victim is in it (an empty list, a CSV header,
+        // zero statistics, the caller's own export)
+        boolean sawNothing = "GET".equals(result.getRequest().getMethod()) && status == 200
+                && !(body.contains("queue-" + victim.site()) || body.contains("called-" + victim.site())
+                        || body.contains("waiting-" + victim.site()) || body.contains(victim.calledTicket().toString()));
         assertThat(refused || sawNothing).as(what + " answered " + status + " " + body).isTrue();
     }
 

@@ -53,8 +53,10 @@ public class AppointmentService {
         }
         String name = request.customerName() == null || request.customerName().isBlank() ? null : request.customerName().trim();
         // row-level security refuses a site that is not one of the caller's (403)
-        return toView(appointments.saveAndFlush(new Appointment(caller.organizationId(), request.siteId(), request.queueId(),
-                request.startsAt(), request.reason().trim(), name)));
+        Appointment booked = new Appointment(caller.organizationId(), request.siteId(), request.queueId(),
+                request.startsAt(), request.reason().trim(), name);
+        booked.setCustomerEmail(request.customerEmail() == null || request.customerEmail().isBlank() ? null : request.customerEmail().trim());
+        return toView(appointments.saveAndFlush(booked));
     }
 
     private static void staff() {
@@ -86,6 +88,40 @@ public class AppointmentService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "INVALID_TRANSITION");
         }
         return toView(appointment);
+    }
+
+    /** Regular export (EXPORT module): the site's appointments as CSV. */
+    @Transactional(readOnly = true)
+    public String exportCsv(String siteId) {
+        TenantContextHolder.require().requireRole(MANAGER, ORG_ADMIN);
+        StringBuilder csv = new StringBuilder("starts_at;queue_id;reason;customer;status\n");
+        for (Appointment a : appointments.findBySiteIdOrderByStartsAtAsc(siteId)) {
+            csv.append(String.join(";", a.getStartsAt().toString(), String.valueOf(a.getQueueId()), cell(a.getReason()),
+                    cell(a.getCustomerName()), a.getStatus().name())).append('\n');
+        }
+        return csv.toString();
+    }
+
+    /** The FULL export (every plan, ORG_ADMIN): every appointment of the organization. */
+    @Transactional(readOnly = true)
+    public List<java.util.Map<String, Object>> exportFull() {
+        TenantContextHolder.require().requireRole(ORG_ADMIN);
+        return appointments.findAllByOrderByStartsAtAsc().stream().map(a -> {
+            java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("id", a.getId());
+            row.put("siteId", a.getSiteId());
+            row.put("queueId", a.getQueueId());
+            row.put("startsAt", a.getStartsAt());
+            row.put("reason", a.getReason());
+            row.put("customerName", a.getCustomerName());
+            row.put("customerEmail", a.getCustomerEmail());
+            row.put("status", a.getStatus());
+            return row;
+        }).toList();
+    }
+
+    private static String cell(String value) {
+        return value == null ? "" : "\"" + value.replace("\"", "\"\"") + "\"";
     }
 
     static AppointmentView toView(Appointment a) {

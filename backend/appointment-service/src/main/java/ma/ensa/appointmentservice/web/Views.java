@@ -19,6 +19,7 @@ public final class Views {
             @jakarta.validation.constraints.NotNull Long queueId,
             @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Future Instant startsAt,
             @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 500) String reason,
-            @jakarta.validation.constraints.Size(max = 120) String customerName) {
+            @jakarta.validation.constraints.Size(max = 120) String customerName,
+            @jakarta.validation.constraints.Email @jakarta.validation.constraints.Size(max = 254) String customerEmail) {
     }
 }

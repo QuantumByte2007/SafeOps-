@@ -57,6 +57,10 @@ public class PublicQueueService {
     }
 
     public PublicTicketView take(String code, String name) {
+        return take(code, name, null);
+    }
+
+    public PublicTicketView take(String code, String name, String email) {
         ServiceQueue found = byCode(code);
         if (!acceptsNewWork(found.getOrganizationId(), found.getSiteId())) {
             throw unavailable();
@@ -67,7 +71,11 @@ public class PublicQueueService {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "QUEUE_CLOSED");
             }
             String customer = name == null || name.isBlank() ? null : name.trim();
-            Ticket ticket = tickets.save(new Ticket(q, q.nextNumber(), customer));
+            Ticket created = new Ticket(q, q.nextNumber(), customer);
+            created.setCustomerEmail(email == null || email.isBlank() ? null : email.trim());
+            Ticket ticket = tickets.save(created);
+            // write while this organization's context is in force (row-level security), not at commit
+            tickets.flush();
             return view(ticket, false);
         });
     }
@@ -88,6 +96,7 @@ public class PublicQueueService {
         return tenants.as(inside(found.getOrganizationId(), found.getSiteId()), "", () -> {
             Ticket ticket = tickets.findById(id).orElseThrow(PublicQueueService::notFound);
             ticket.cancel();
+            tickets.flush();
             return view(ticket, false);
         });
     }

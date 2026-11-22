@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -21,8 +22,8 @@ import java.util.UUID;
 @RequestMapping("/internal/organizations")
 public class InternalStandingController {
 
-    public record Standing(String status, boolean siteKnown, boolean siteReadOnly) {
-        static final Standing UNKNOWN = new Standing("", false, false);
+    public record Standing(String status, boolean siteKnown, boolean siteReadOnly, List<String> modules) {
+        static final Standing UNKNOWN = new Standing("", false, false, List.of());
     }
 
     private final JdbcClient jdbc;
@@ -47,11 +48,13 @@ public class InternalStandingController {
             if (status == null) {
                 return Standing.UNKNOWN;
             }
+            List<String> modules = jdbc.sql("SELECT p.modules FROM organization o JOIN plan p ON p.code = o.plan_code WHERE o.id = ?")
+                    .param(organization).query((rs, i) -> java.util.Arrays.asList((String[]) rs.getArray(1).getArray())).single();
             record Site(boolean readOnly) {
             }
             Site site = siteId == null || siteId.isBlank() ? null : jdbc.sql("SELECT read_only FROM site WHERE organization_id = ? AND id::text = ?")
                     .params(organization, siteId).query((rs, i) -> new Site(rs.getBoolean(1))).optional().orElse(null);
-            return new Standing(status, site != null, site != null && site.readOnly());
+            return new Standing(status, site != null, site != null && site.readOnly(), modules);
         });
     }
 }

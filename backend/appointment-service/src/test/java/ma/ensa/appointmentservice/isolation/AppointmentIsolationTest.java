@@ -65,12 +65,14 @@ class AppointmentIsolationTest {
     static final Target A2 = new Target("org-a", "site-a2", uuid(2));
     static final Target B1 = new Target("org-b", "site-b1", uuid(3));
 
-    static final TenantContext ADMIN_A = new TenantContext("admin-a", "", "org-a", "ACTIVE", "ORG_ADMIN", List.of("site-a1", "site-a2"), false);
-    static final TenantContext MANAGER_A1 = new TenantContext("manager-a1", "", "org-a", "ACTIVE", "MANAGER", List.of("site-a1"), false);
-    static final TenantContext AGENT_A1 = new TenantContext("agent-a1", "", "org-a", "ACTIVE", "AGENT", List.of("site-a1"), false);
+    static final TenantContext ADMIN_A = new TenantContext("admin-a", "", "org-a", "ACTIVE", "ORG_ADMIN", List.of("site-a1", "site-a2"), false, List.of("MANAGER_ROLE", "TICKET_TRANSFER", "BRANDING", "EXPORT", "REMINDERS", "FULL_STATS", "AUDIT"));
+    static final TenantContext MANAGER_A1 = new TenantContext("manager-a1", "", "org-a", "ACTIVE", "MANAGER", List.of("site-a1"), false, List.of("MANAGER_ROLE", "TICKET_TRANSFER", "BRANDING", "EXPORT", "REMINDERS", "FULL_STATS", "AUDIT"));
+    static final TenantContext AGENT_A1 = new TenantContext("agent-a1", "", "org-a", "ACTIVE", "AGENT", List.of("site-a1"), false, List.of("MANAGER_ROLE", "TICKET_TRANSFER", "BRANDING", "EXPORT", "REMINDERS", "FULL_STATS", "AUDIT"));
 
     static final Map<String, Function<Target, MockHttpServletRequestBuilder>> CASES = Map.ofEntries(
             entry("GET /api/appointments", t -> get("/api/appointments").param("siteId", t.site())),
+            entry("GET /api/appointments/export", t -> get("/api/appointments/export").param("siteId", t.site())),
+            entry("GET /api/appointments/export/full", t -> get("/api/appointments/export/full")),
             entry("POST /api/appointments", t -> post("/api/appointments").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                     .content("{\"siteId\":\"" + t.site() + "\",\"queueId\":1,\"startsAt\":\"2030-01-07T09:00:00Z\",\"reason\":\"Visite\",\"customerName\":\"Nadia\"}")),
             entry("POST /api/appointments/{id}/complete", t -> post("/api/appointments/" + t.booked() + "/complete")),
@@ -109,7 +111,7 @@ class AppointmentIsolationTest {
         String before = snapshot(B1.site());
         for (String endpoint : CASES.keySet()) {
             resetData();
-            assertRefusedOrEmpty(endpoint, mvc.perform(CASES.get(endpoint).apply(B1).with(signedAs(ADMIN_A))).andReturn());
+            assertRefusedOrEmpty(endpoint, mvc.perform(CASES.get(endpoint).apply(B1).with(signedAs(ADMIN_A))).andReturn(), B1);
             assertThat(snapshot(B1.site())).as(endpoint).isEqualTo(before);
         }
     }
@@ -120,7 +122,7 @@ class AppointmentIsolationTest {
         for (TenantContext caller : List.of(MANAGER_A1, AGENT_A1)) {
             for (String endpoint : CASES.keySet()) {
                 resetData();
-                assertRefusedOrEmpty(caller.role() + " " + endpoint, mvc.perform(CASES.get(endpoint).apply(A2).with(signedAs(caller))).andReturn());
+                assertRefusedOrEmpty(caller.role() + " " + endpoint, mvc.perform(CASES.get(endpoint).apply(A2).with(signedAs(caller))).andReturn(), A2);
                 assertThat(snapshot(A2.site())).as(caller.role() + " " + endpoint).isEqualTo(before);
             }
         }
@@ -132,6 +134,12 @@ class AppointmentIsolationTest {
             for (String endpoint : CASES.keySet()) {
                 resetData();
                 MvcResult result = mvc.perform(CASES.get(endpoint).apply(A1).with(signedAs(caller))).andReturn();
+                if (endpoint.startsWith("GET /api/appointments/export")) {
+                    // the regular export is for MANAGER and ORG_ADMIN, the full export for the ORG_ADMIN
+                    boolean allowed = endpoint.endsWith("/full") ? caller == ADMIN_A : caller != AGENT_A1;
+                    assertThat(result.getResponse().getStatus()).as(caller.role() + " " + endpoint).isEqualTo(allowed ? 200 : 403);
+                    continue;
+                }
                 if (endpoint.equals("POST /api/appointments")) {
                     assertThat(result.getResponse().getStatus()).as(caller.role() + " " + endpoint).isEqualTo(201);
                     continue;
@@ -233,11 +241,13 @@ class AppointmentIsolationTest {
         };
     }
 
-    static void assertRefusedOrEmpty(String what, MvcResult result) throws Exception {
+    static void assertRefusedOrEmpty(String what, MvcResult result, Target victim) throws Exception {
         int status = result.getResponse().getStatus();
         String body = result.getResponse().getContentAsString();
         boolean refused = status == 403 || status == 404;
-        boolean sawNothing = "GET".equals(result.getRequest().getMethod()) && status == 200 && "[]".equals(body);
+        // a read may answer 200 when nothing of another site or organization is in it (empty list, CSV header, own export)
+        boolean sawNothing = "GET".equals(result.getRequest().getMethod()) && status == 200
+                && !body.contains(victim.booked().toString()) && !body.contains(victim.site());
         assertThat(refused || sawNothing).as(what + " answered " + status + " " + body).isTrue();
     }
 

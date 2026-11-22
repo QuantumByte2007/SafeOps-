@@ -41,13 +41,16 @@ public class QueueService {
     private final ServiceQueueRepository queues;
     private final TicketRepository tickets;
     private final WeeklyHoursRepository hours;
+    // after the line moved: "bientôt votre tour" (QueueFeatures depends on this class, hence the provider)
+    private final org.springframework.beans.factory.ObjectProvider<QueueFeatures> soon;
 
     public QueueService(EstablishmentRepository sites, ServiceQueueRepository queues,
-                        TicketRepository tickets, WeeklyHoursRepository hours) {
+                        TicketRepository tickets, WeeklyHoursRepository hours, org.springframework.beans.factory.ObjectProvider<QueueFeatures> soon) {
         this.sites = sites;
         this.queues = queues;
         this.tickets = tickets;
         this.hours = hours;
+        this.soon = soon;
     }
 
     private static TenantContext staff() {
@@ -107,6 +110,8 @@ public class QueueService {
         }
         tickets.findByQueueIdAndStatusOrderByNumberAsc(queueId, TicketStatus.CALLED).forEach(Ticket::serve);
         tickets.findFirstByQueueIdAndStatusOrderByNumberAsc(queueId, TicketStatus.WAITING).ifPresent(Ticket::call);
+        tickets.flush();
+        soon.ifAvailable(features -> features.notifySoon(queue));
         return counterView(queue);
     }
 

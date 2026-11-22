@@ -55,6 +55,7 @@ public class WeeklyHours {
         this.closesAt = closesAt;
     }
 
+    public String getSiteId() { return siteId; }
     public short getDayOfWeek() { return dayOfWeek; }
     public LocalTime getOpensAt() { return opensAt; }
     public LocalTime getClosesAt() { return closesAt; }

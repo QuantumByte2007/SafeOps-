@@ -58,7 +58,8 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
      */
     static final Set<String> PUBLIC = Set.of("GET /api/platform/plans", "POST /api/platform/signup", "POST /api/platform/signup/verify",
             "POST /api/platform/webhooks/{provider}", "POST /api/platform/payments/fake/complete");
-    static final Set<String> SERVICE = Set.of("GET /internal/context", "GET /internal/organizations/{organizationId}/standing");
+    static final Set<String> SERVICE = Set.of("GET /internal/context", "GET /internal/organizations/{organizationId}/standing",
+            "POST /internal/organizations/{organizationId}/emails");
 
     /** The provider's API: SUPER_ADMIN / SUPPORT only, never a member of an organization (ProviderTest covers it in depth). */
     static final Map<String, Function<Org, MockHttpServletRequestBuilder>> PROVIDER_CASES = Map.ofEntries(
@@ -116,6 +117,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
             entry("PUT /api/platform/staff/{id}/role", t -> put("/api/platform/staff/" + t.member() + "/role")
                     .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"AGENT\",\"siteIds\":[\"" + t.site() + "\"]}")),
             entry("DELETE /api/platform/staff/{id}", t -> delete("/api/platform/staff/" + t.member())),
+            entry("GET /api/platform/export/full", t -> get("/api/platform/export/full")),
             // billing: always the CALLER's organization (no id in the path); ids of another organization in a body are ignored
             entry("GET /api/platform/billing", t -> get("/api/platform/billing")),
             entry("POST /api/platform/billing/checkout", t -> post("/api/platform/billing/checkout")),
@@ -129,7 +131,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
                     .contentType(MediaType.APPLICATION_JSON).content("{\"siteIds\":[\"" + t.site() + "\"],\"staffIds\":[\"" + t.member() + "\"]}")));
 
     /** Billing endpoints that reach the caller's own organization whatever the target: a success is about the caller only. */
-    static final Set<String> CALLERS_OWN = Set.of("GET /api/platform/billing", "POST /api/platform/billing/checkout", "GET /api/platform/billing/plan-change",
+    static final Set<String> CALLERS_OWN = Set.of("GET /api/platform/export/full", "GET /api/platform/billing", "POST /api/platform/billing/checkout", "GET /api/platform/billing/plan-change",
             "POST /api/platform/billing/plan-change", "POST /api/platform/billing/cancellation", "GET /api/platform/billing/downgrade-choice");
 
     static final Map<String, Function<Org, MockHttpServletRequestBuilder>> SIGNUP_CASES = Map.of(
@@ -268,8 +270,11 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
     @Test
     void serviceEndpointsRefuseMembers() throws Exception {
         for (String endpoint : SERVICE) {
-            String path = endpoint.substring(4).replace("{organizationId}", B.id().toString());
-            MvcResult result = mvc.perform(get(path).param("subject", B.subject(B.admin())).param("site", B.site1().toString())
+            String[] parts = endpoint.split(" ", 2);
+            String path = parts[1].replace("{organizationId}", B.id().toString());
+            MvcResult result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request(
+                            org.springframework.http.HttpMethod.valueOf(parts[0]), path).param("subject", B.subject(B.admin())).param("site", B.site1().toString())
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"recipient\":\"x@y.test\",\"subject\":\"s\",\"body\":\"b\"}")
                     .with(signedAs(A.adminContext()))).andReturn();
             assertThat(result.getResponse().getStatus()).as(endpoint).isEqualTo(403);
             assertThat(result.getResponse().getContentAsString()).doesNotContain("ACTIVE");
@@ -303,6 +308,8 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
         TENANT_CASES.values().forEach(c -> requests.add(c.apply(new Target(B, B.site1(), B.agent1()))));
         requests.add(get("/internal/context").param("subject", B.subject(B.admin())));
         requests.add(get("/internal/organizations/" + B.id() + "/standing").param("site", B.site1().toString()));
+        requests.add(post("/internal/organizations/" + B.id() + "/emails").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"recipient\":\"x@y.test\",\"subject\":\"s\",\"body\":\"b\"}"));
         PROVIDER_CASES.values().forEach(c -> requests.add(c.apply(B)));
         for (MockHttpServletRequestBuilder request : requests) {
             for (RequestPostProcessor forged : List.of(unsigned, wrongKey)) {

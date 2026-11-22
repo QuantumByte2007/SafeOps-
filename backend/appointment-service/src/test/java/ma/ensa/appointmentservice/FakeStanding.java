@@ -15,10 +15,13 @@ public class FakeStanding implements OrganizationStanding.Source {
 
     public static final Map<String, String> STATUS = new ConcurrentHashMap<>();
     public static final Map<String, Boolean> READ_ONLY_SITES = new ConcurrentHashMap<>();
+    /** The plan's modules per organization (none when not set). */
+    public static final Map<String, java.util.List<String>> MODULES = new ConcurrentHashMap<>();
 
     public static void reset() {
         STATUS.clear();
         READ_ONLY_SITES.clear();
+        MODULES.clear();
     }
 
     @Override
@@ -27,6 +30,6 @@ public class FakeStanding implements OrganizationStanding.Source {
         if ("DOWN".equals(status)) {
             throw new OrganizationStanding.StandingUnavailableException("platform down (test)");
         }
-        return new OrganizationStanding(status, true, READ_ONLY_SITES.getOrDefault(siteId, false));
+        return new OrganizationStanding(status, true, READ_ONLY_SITES.getOrDefault(siteId, false), MODULES.getOrDefault(organizationId, java.util.List.of()));
     }
 }

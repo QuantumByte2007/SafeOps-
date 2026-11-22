@@ -9,9 +9,22 @@ package ma.ensa.tiko.context;
  * @param siteKnown       the site belongs to the organization
  * @param siteReadOnly    the site was kept read-only after a downgrade
  */
-public record OrganizationStanding(String status, boolean siteKnown, boolean siteReadOnly) {
+public record OrganizationStanding(String status, boolean siteKnown, boolean siteReadOnly, java.util.List<String> modules) {
 
-    public static final OrganizationStanding UNKNOWN = new OrganizationStanding("", false, false);
+    public static final OrganizationStanding UNKNOWN = new OrganizationStanding("", false, false, java.util.List.of());
+
+    public OrganizationStanding {
+        modules = modules == null ? java.util.List.of() : java.util.List.copyOf(modules);
+    }
+
+    public OrganizationStanding(String status, boolean siteKnown, boolean siteReadOnly) {
+        this(status, siteKnown, siteReadOnly, java.util.List.of());
+    }
+
+    /** The organization's plan has this module (for work done without a caller, e.g. a reminder job). */
+    public boolean hasModule(String module) {
+        return modules.contains(module);
+    }
 
     /** ACTIVE or PAST_DUE (a late payment keeps full access), on a site that is not read-only. */
     public boolean acceptsNewWork() {
