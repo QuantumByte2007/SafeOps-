@@ -73,6 +73,18 @@ public class OrganizationController {
     }
 
     @Module(Module.NONE)
+    @PutMapping("/staff/{id}/role")
+    public List<StaffMember> changeRole(@PathVariable UUID id, @Valid @RequestBody OrganizationDtos.RoleInput input) {
+        return organizations.changeRole(id, input.role(), input.siteIds());
+    }
+
+    @Module(Module.NONE)
+    @org.springframework.web.bind.annotation.DeleteMapping("/staff/{id}")
+    public List<StaffMember> remove(@PathVariable UUID id) {
+        return organizations.remove(id);
+    }
+
+    @Module(Module.NONE)
     @PutMapping("/staff/{id}/active")
     public List<StaffMember> setActive(@PathVariable UUID id, @Valid @RequestBody ActiveInput input) {
         return organizations.setActive(id, input.active());

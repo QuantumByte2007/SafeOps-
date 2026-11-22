@@ -31,6 +31,7 @@ import java.util.function.Function;
 
 import static java.util.Map.entry;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -112,6 +113,9 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
                     .content("{\"name\":\"New Agent\",\"email\":\"" + UUID.randomUUID() + "@new.test\",\"role\":\"AGENT\",\"siteIds\":[\"" + t.site() + "\"]}")),
             entry("PUT /api/platform/staff/{id}/active", t -> put("/api/platform/staff/" + t.member() + "/active")
                     .contentType(MediaType.APPLICATION_JSON).content("{\"active\":false}")),
+            entry("PUT /api/platform/staff/{id}/role", t -> put("/api/platform/staff/" + t.member() + "/role")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"AGENT\",\"siteIds\":[\"" + t.site() + "\"]}")),
+            entry("DELETE /api/platform/staff/{id}", t -> delete("/api/platform/staff/" + t.member())),
             // billing: always the CALLER's organization (no id in the path); ids of another organization in a body are ignored
             entry("GET /api/platform/billing", t -> get("/api/platform/billing")),
             entry("POST /api/platform/billing/checkout", t -> post("/api/platform/billing/checkout")),

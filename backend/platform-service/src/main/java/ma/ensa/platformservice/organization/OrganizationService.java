@@ -215,6 +215,81 @@ public class OrganizationService {
      * Deactivates or reactivates a membership (the account itself is not touched: the user simply
      * gets no organization context any more). An organization always keeps one active ORG_ADMIN.
      */
+    /**
+     * Promotes or demotes a member. MANAGER needs the MANAGER_ROLE module; a demotion to counted
+     * staff needs room in the plan; the last active ORG_ADMIN cannot be demoted (409 LAST_ADMIN,
+     * also refused by the database).
+     */
+    public List<StaffMember> changeRole(UUID id, String role, List<UUID> siteIds) {
+        TenantContext caller = TenantContextHolder.require().requireRole(ORG_ADMIN);
+        Member target = member(id);
+        if (role.equals(target.role())) {
+            return staff();
+        }
+        if (MANAGER.equals(role)) {
+            caller.requireModule(Module.MANAGER_ROLE);
+        }
+        if (ORG_ADMIN.equals(target.role()) && target.active() && activeAdmins() <= 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "LAST_ADMIN");
+        }
+        if (ORG_ADMIN.equals(target.role()) && target.active()) {
+            Integer max = currentPlan(caller).maxStaff();
+            if (max != null && jdbc.sql(STAFF_COUNTED).query(Long.class).single() >= max) {
+                throw new ApiException(HttpStatus.CONFLICT, "PLAN_LIMIT");
+            }
+        }
+        List<UUID> sites = ORG_ADMIN.equals(role) ? jdbc.sql("SELECT id FROM site").query(UUID.class).list()
+                : siteIds == null || siteIds.isEmpty() ? List.of() : siteIds.stream().distinct().toList();
+        if (!ORG_ADMIN.equals(role)) {
+            long visible = sites.isEmpty() ? 0 : jdbc.sql("SELECT count(*) FROM site WHERE id = ANY (?)").param(sites.toArray(UUID[]::new)).query(Long.class).single();
+            if (sites.isEmpty() || visible != sites.size()) {
+                throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID");
+            }
+        }
+        jdbc.sql("UPDATE membership SET role = ? WHERE id = ?").params(role, id).update();
+        jdbc.sql("DELETE FROM membership_site WHERE membership_id = ?").param(id).update();
+        for (UUID site : sites) {
+            jdbc.sql("INSERT INTO membership_site (membership_id, site_id, organization_id) VALUES (?, ?, ?::uuid)")
+                    .params(id, site, caller.organizationId()).update();
+        }
+        audit(caller, "STAFF_ROLE_CHANGED", id + " " + target.role() + " -> " + role);
+        return staff();
+    }
+
+    /** Removes a member from the organization (their account goes if it belongs to no other organization). */
+    public List<StaffMember> remove(UUID id) {
+        TenantContext caller = TenantContextHolder.require().requireRole(ORG_ADMIN);
+        Member target = member(id);
+        if (target.subject().equals(caller.subject())) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        }
+        if (ORG_ADMIN.equals(target.role()) && target.active() && activeAdmins() <= 1) {
+            throw new ApiException(HttpStatus.CONFLICT, "LAST_ADMIN");
+        }
+        jdbc.sql("DELETE FROM email_verification WHERE membership_id = ?").param(id).update();
+        jdbc.sql("DELETE FROM membership_site WHERE membership_id = ?").param(id).update();
+        jdbc.sql("DELETE FROM membership WHERE id = ?").param(id).update();
+        boolean elsewhere = jdbc.sql("SELECT count(*) FROM membership WHERE user_subject = ?").param(target.subject()).query(Long.class).single() > 0;
+        audit(caller, "STAFF_REMOVED", id + " " + target.role());
+        if (!elsewhere) {
+            identity.deleteUserQuietly(target.subject());
+        }
+        return staff();
+    }
+
+    record Member(String subject, String role, boolean active) {
+    }
+
+    private Member member(UUID id) {
+        return jdbc.sql("SELECT user_subject, role, active FROM membership WHERE id = ?").param(id)
+                .query((rs, i) -> new Member(rs.getString(1), rs.getString(2), rs.getBoolean(3))).optional()
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND"));
+    }
+
+    private long activeAdmins() {
+        return jdbc.sql("SELECT count(*) FROM membership WHERE role = 'ORG_ADMIN' AND active").query(Long.class).single();
+    }
+
     public List<StaffMember> setActive(UUID id, boolean active) {
         TenantContext caller = TenantContextHolder.require().requireRole(ORG_ADMIN);
         record Target(String subject, String role, boolean active) {

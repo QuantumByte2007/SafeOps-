@@ -57,8 +57,13 @@ public final class OrganizationDtos {
     public record StaffInput(
             @NotBlank @Size(max = 120) String name,
             @NotBlank @Email @Size(max = 254) String email,
-            @NotBlank @Pattern(regexp = "AGENT|MANAGER|ORG_ADMIN") String role,
+            // an invitation creates an AGENT or a MANAGER; an ORG_ADMIN is a promotion (RoleInput)
+            @NotBlank @Pattern(regexp = "AGENT|MANAGER") String role,
             List<UUID> siteIds) {
+    }
+
+    /** A role change. siteIds: for AGENT and MANAGER (an ORG_ADMIN is assigned to every site). */
+    public record RoleInput(@NotBlank @Pattern(regexp = "AGENT|MANAGER|ORG_ADMIN") String role, List<UUID> siteIds) {
     }
 
     /** The temporary password is shown once, to the admin who invited, and never stored by the platform. */

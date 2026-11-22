@@ -31,6 +31,23 @@ public class ApiExceptionHandler {
         return body(HttpStatus.BAD_REQUEST, "INVALID");
     }
 
+    /** The database refused: the last active ORG_ADMIN (trigger), or a row that is not the caller's (row security). */
+    @ExceptionHandler(org.springframework.dao.DataAccessException.class)
+    ResponseEntity<Map<String, Object>> database(org.springframework.dao.DataAccessException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.sql.SQLException sql) {
+                String message = String.valueOf(sql.getMessage());
+                if ("23514".equals(sql.getSQLState()) && message.contains("ORG_ADMIN")) {
+                    return body(HttpStatus.CONFLICT, "LAST_ADMIN");
+                }
+                if ("42501".equals(sql.getSQLState())) {
+                    return body(HttpStatus.FORBIDDEN, "FORBIDDEN");
+                }
+            }
+        }
+        throw e;
+    }
+
     static ResponseEntity<Map<String, Object>> body(HttpStatus status, String code) {
         return ResponseEntity.status(status).body(Map.of("code", code, "status", status.value()));
     }

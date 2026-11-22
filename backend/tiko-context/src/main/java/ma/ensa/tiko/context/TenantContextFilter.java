@@ -71,6 +71,11 @@ public class TenantContextFilter extends OncePerRequestFilter {
                 refuse(response, 403, "FORBIDDEN");
                 return;
             }
+            // SUPPORT reads, never writes: everywhere, whatever the path, the plan or a support grant
+            if (!READS.contains(request.getMethod()) && TenantContext.SUPPORT.equals(context.role())) {
+                refuse(response, 403, "FORBIDDEN");
+                return;
+            }
             if (!READS.contains(request.getMethod()) && !context.isService() && !matches(writeExemptPaths, path)) {
                 if (context.hasOrganization() && !context.organizationUsable()) {
                     refuse(response, 403, "SUSPENDED".equals(context.organizationStatus()) ? "ORG_SUSPENDED" : "ORG_NOT_ACTIVE");

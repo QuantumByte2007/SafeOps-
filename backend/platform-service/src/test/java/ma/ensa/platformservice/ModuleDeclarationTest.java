@@ -85,6 +85,30 @@ class ModuleDeclarationTest extends PlatformIntegrationTest {
         }
     }
 
+    /** Paths served without a caller: their own rules apply (signature, token, public code). */
+    static final List<String> NO_CALLER = List.of("/api/public/", "/api/platform/plans", "/api/platform/signup", "/api/platform/webhooks/", "/api/platform/payments/");
+
+    /** Step 2C.3: SUPPORT reads, never writes: every write endpoint of the service answers 403. */
+    @Test
+    void supportCannotWriteAnywhere() throws Exception {
+        TenantContext support = new TenantContext("support", "help@provider.test", UUID.randomUUID().toString(), "ACTIVE", "SUPPORT",
+                List.of("site-1"), false, List.of("MANAGER_ROLE", "TICKET_TRANSFER", "BRANDING", "EXPORT", "REMINDERS", "FULL_STATS", "AUDIT"));
+        List<String> writes = new ArrayList<>();
+        for (String endpoint : declared().keySet()) {
+            String[] parts = endpoint.split(" ", 2);
+            if (parts[0].equals("GET") || NO_CALLER.stream().anyMatch(parts[1]::startsWith)) {
+                continue;
+            }
+            writes.add(endpoint);
+            String path = parts[1].replaceAll("\\{[^}]+}", UUID.randomUUID().toString());
+            MvcResult result = mvc.perform(request(HttpMethod.valueOf(parts[0]), path).with(signed(support))
+                    .contentType(MediaType.APPLICATION_JSON).content("{}")).andReturn();
+            assertThat(result.getResponse().getStatus()).as("SUPPORT " + endpoint).isEqualTo(403);
+            assertThat(result.getResponse().getContentAsString()).as("SUPPORT " + endpoint).contains("FORBIDDEN");
+        }
+        assertThat(writes).as("write endpoints checked").isNotEmpty();
+    }
+
     RequestPostProcessor signed(TenantContext caller) {
         return r -> {
             signer.sign(caller, r.getMethod(), r.getRequestURI()).forEach(r::addHeader);

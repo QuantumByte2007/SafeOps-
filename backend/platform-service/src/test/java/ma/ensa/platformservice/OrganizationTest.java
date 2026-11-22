@@ -157,10 +157,15 @@ class OrganizationTest extends PlatformIntegrationTest {
     void anOrganizationAlwaysKeepsOneActiveAdmin() throws Exception {
         Signed s = signup("lastadmin@example.com", "PRO");
         TenantContext admin = admin(s, List.of());
+        // an ORG_ADMIN is a promotion: invite an agent on a first site, then promote
+        String site = JsonPath.read(mvc.perform(post("/api/platform/sites").contentType(MediaType.APPLICATION_JSON).content(site("Accueil")).with(as(admin)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
         String invited = mvc.perform(post("/api/platform/staff").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"Second Admin\",\"email\":\"second.admin@example.com\",\"role\":\"ORG_ADMIN\"}").with(as(admin)))
+                        .content("{\"name\":\"Second Admin\",\"email\":\"second.admin@example.com\",\"role\":\"AGENT\",\"siteIds\":[\"" + site + "\"]}").with(as(admin)))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String second = JsonPath.read(invited, "$.member.id");
+        mvc.perform(put("/api/platform/staff/" + second + "/role").contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"ORG_ADMIN\"}").with(as(admin)))
+                .andExpect(status().isOk());
         String self = JsonPath.read(mvc.perform(get("/api/platform/staff").with(as(admin))).andReturn().getResponse().getContentAsString(), "$[0].id");
 
         mvc.perform(put("/api/platform/staff/" + self + "/active").contentType(MediaType.APPLICATION_JSON).content("{\"active\":false}").with(as(admin)))
