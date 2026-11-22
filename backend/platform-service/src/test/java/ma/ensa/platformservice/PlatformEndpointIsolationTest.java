@@ -67,6 +67,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
             entry("POST /api/platform/admin/organizations/{id}/suspend", o -> post("/api/platform/admin/organizations/" + o.id() + "/suspend")),
             entry("POST /api/platform/admin/organizations/{id}/lift", o -> post("/api/platform/admin/organizations/" + o.id() + "/lift")),
             entry("GET /api/platform/admin/payments-to-review", o -> get("/api/platform/admin/payments-to-review")),
+            entry("GET /api/platform/admin/audit", o -> get("/api/platform/admin/audit").param("organization", o.id().toString())),
             entry("POST /api/platform/admin/payments-to-review/{eventId}/resolve", o -> post("/api/platform/admin/payments-to-review/evt_x/resolve")),
             entry("POST /api/platform/admin/organizations/{id}/extend-grace", o -> post("/api/platform/admin/organizations/" + o.id() + "/extend-grace")
                     .contentType(MediaType.APPLICATION_JSON).content("{\"until\":\"2026-11-25\"}")));
@@ -84,7 +85,8 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
 
         TenantContext as(UUID member, String role, UUID... sites) {
             return new TenantContext(subject(member), member + "@" + name + ".test", id.toString(), "ACTIVE", role,
-                    java.util.Arrays.stream(sites).map(UUID::toString).toList(), false);
+                    java.util.Arrays.stream(sites).map(UUID::toString).toList(), false,
+                    List.of("MANAGER_ROLE", "TICKET_TRANSFER", "BRANDING", "EXPORT", "REMINDERS", "FULL_STATS", "AUDIT"));
         }
 
         TenantContext adminContext() {
@@ -118,6 +120,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
                     .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"AGENT\",\"siteIds\":[\"" + t.site() + "\"]}")),
             entry("DELETE /api/platform/staff/{id}", t -> delete("/api/platform/staff/" + t.member())),
             entry("GET /api/platform/export/full", t -> get("/api/platform/export/full")),
+            entry("GET /api/platform/audit", t -> get("/api/platform/audit")),
             entry("GET /api/platform/support-access", t -> get("/api/platform/support-access")),
             entry("POST /api/platform/support-access", t -> post("/api/platform/support-access").contentType(MediaType.APPLICATION_JSON).content("{\"hours\":2}")),
             entry("POST /api/platform/support-access/{id}/revoke", t -> post("/api/platform/support-access/" + t.site() + "/revoke")),
@@ -134,7 +137,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
                     .contentType(MediaType.APPLICATION_JSON).content("{\"siteIds\":[\"" + t.site() + "\"],\"staffIds\":[\"" + t.member() + "\"]}")));
 
     /** Billing endpoints that reach the caller's own organization whatever the target: a success is about the caller only. */
-    static final Set<String> CALLERS_OWN = Set.of("GET /api/platform/support-access", "POST /api/platform/support-access", "GET /api/platform/export/full", "GET /api/platform/billing", "POST /api/platform/billing/checkout", "GET /api/platform/billing/plan-change",
+    static final Set<String> CALLERS_OWN = Set.of("GET /api/platform/audit", "GET /api/platform/support-access", "POST /api/platform/support-access", "GET /api/platform/export/full", "GET /api/platform/billing", "POST /api/platform/billing/checkout", "GET /api/platform/billing/plan-change",
             "POST /api/platform/billing/plan-change", "POST /api/platform/billing/cancellation", "GET /api/platform/billing/downgrade-choice");
 
     static final Map<String, Function<Org, MockHttpServletRequestBuilder>> SIGNUP_CASES = Map.of(
