@@ -1,5 +1,7 @@
 package ma.ensa.appointmentservice.web;
 
+import ma.ensa.tiko.context.Module;
+
 import ma.ensa.tiko.context.TenantContext;
 import ma.ensa.tiko.context.TenantDatabase;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,6 +31,7 @@ public class InternalPurgeController {
         this.tenants = tenants;
     }
 
+    @Module(Module.NONE)
     @PostMapping("/{organizationId}/purge")
     @Transactional
     public Map<String, Integer> purge(@PathVariable String organizationId) {

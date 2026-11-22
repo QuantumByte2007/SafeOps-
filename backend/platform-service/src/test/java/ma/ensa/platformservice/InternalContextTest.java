@@ -68,7 +68,10 @@ class InternalContextTest extends PlatformIntegrationTest {
                 .andExpect(jsonPath("$.organizationStatus").value("PENDING_PAYMENT"))
                 .andExpect(jsonPath("$.role").value("ORG_ADMIN"))
                 .andExpect(jsonPath("$.siteIds.length()").value(2))
-                .andExpect(jsonPath("$.readOnly").value(false));
+                .andExpect(jsonPath("$.readOnly").value(false))
+                // the plan's modules travel with the context: the services check them
+                .andExpect(jsonPath("$.modules[?(@ == 'TICKET_TRANSFER')]").exists())
+                .andExpect(jsonPath("$.modules[?(@ == 'AUDIT')]").doesNotExist());
     }
 
     @Test
@@ -87,6 +90,7 @@ class InternalContextTest extends PlatformIntegrationTest {
             s.execute("UPDATE membership SET role = 'MANAGER' WHERE organization_id = '" + org.id() + "'");
         }
         mvc.perform(ask(org.adminSubject())).andExpect(jsonPath("$.role").value("AGENT"));
+        mvc.perform(ask(org.adminSubject())).andExpect(jsonPath("$.modules.length()").value(0));
     }
 
     @Test

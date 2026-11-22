@@ -1,5 +1,7 @@
 package ma.ensa.platformservice.internal;
 
+import ma.ensa.tiko.context.Module;
+
 import ma.ensa.platformservice.billing.Platform;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +33,7 @@ public class InternalStandingController {
         this.platform = platform;
     }
 
+    @Module(Module.NONE)
     @GetMapping("/{organizationId}/standing")
     public Standing standing(@PathVariable String organizationId, @RequestParam(name = "site", required = false) String siteId) {
         UUID organization;

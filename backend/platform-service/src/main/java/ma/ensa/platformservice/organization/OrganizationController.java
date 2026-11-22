@@ -1,5 +1,7 @@
 package ma.ensa.platformservice.organization;
 
+import ma.ensa.tiko.context.Module;
+
 import jakarta.validation.Valid;
 import ma.ensa.platformservice.organization.OrganizationDtos.ActiveInput;
 import ma.ensa.platformservice.organization.OrganizationDtos.Invitation;
@@ -32,38 +34,45 @@ public class OrganizationController {
         this.organizations = organizations;
     }
 
+    @Module(Module.NONE)
     @GetMapping("/me")
     public Me me() {
         return organizations.me();
     }
 
+    @Module(Module.NONE)
     @GetMapping("/sites")
     public List<SiteView> sites() {
         return organizations.sites();
     }
 
+    @Module(Module.NONE)
     @PostMapping("/sites")
     @ResponseStatus(HttpStatus.CREATED)
     public SiteView createSite(@Valid @RequestBody SiteInput input) {
         return organizations.createSite(input);
     }
 
+    @Module(Module.NONE)
     @PutMapping("/sites/{id}")
     public SiteView updateSite(@PathVariable UUID id, @Valid @RequestBody SiteInput input) {
         return organizations.updateSite(id, input);
     }
 
+    @Module(Module.NONE)
     @GetMapping("/staff")
     public List<StaffMember> staff() {
         return organizations.staff();
     }
 
+    @Module(Module.NONE)
     @PostMapping("/staff")
     @ResponseStatus(HttpStatus.CREATED)
     public Invitation invite(@Valid @RequestBody StaffInput input) {
         return organizations.invite(input);
     }
 
+    @Module(Module.NONE)
     @PutMapping("/staff/{id}/active")
     public List<StaffMember> setActive(@PathVariable UUID id, @Valid @RequestBody ActiveInput input) {
         return organizations.setActive(id, input.active());

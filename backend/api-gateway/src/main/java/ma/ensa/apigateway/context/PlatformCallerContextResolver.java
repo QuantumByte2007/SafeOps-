@@ -31,7 +31,7 @@ public class PlatformCallerContextResolver implements CallerContextResolver {
     }
 
     /** What the platform answers: the chosen membership, or an empty organization. */
-    record Answer(String organizationId, String organizationStatus, String role, List<String> siteIds, boolean readOnly) {
+    record Answer(String organizationId, String organizationStatus, String role, List<String> siteIds, boolean readOnly, List<String> modules) {
     }
 
     @Override
@@ -49,7 +49,7 @@ public class PlatformCallerContextResolver implements CallerContextResolver {
                 throw new PlatformUnavailableException("empty answer", null);
             }
             return new TenantContext(user.subject(), user.email(), answer.organizationId(), answer.organizationStatus(),
-                    answer.role(), answer.siteIds(), answer.readOnly());
+                    answer.role(), answer.siteIds(), answer.readOnly(), answer.modules());
         } catch (RestClientException e) {
             throw new PlatformUnavailableException("platform-service did not answer: " + e.getMessage(), e);
         }

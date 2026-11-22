@@ -1,5 +1,7 @@
 package ma.ensa.platformservice.internal;
 
+import ma.ensa.tiko.context.Module;
+
 import ma.ensa.tiko.context.TenantContext;
 import ma.ensa.tiko.context.TenantDatabase;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -29,14 +31,16 @@ public class InternalContextController {
         this.tenants = tenants;
     }
 
+    /** modules: the optional modules of the organization's plan; the services check them (Module, requireModule). */
     public record CallerContext(String organizationId, String organizationStatus, String role, List<String> siteIds,
-                                boolean readOnly) {
-        static final CallerContext NONE = new CallerContext("", "", "", List.of(), false);
+                                boolean readOnly, List<String> modules) {
+        static final CallerContext NONE = new CallerContext("", "", "", List.of(), false, List.of());
     }
 
     record Membership(UUID id, UUID organizationId, String role, boolean readOnly, String status, List<String> modules) {
     }
 
+    @Module(Module.NONE)
     @GetMapping("/context")
     public CallerContext context(@RequestParam String subject, @RequestParam(required = false) String organization) {
         TenantContext asUser = new TenantContext(subject, "", "", "", "", List.of(), false);
@@ -44,7 +48,7 @@ public class InternalContextController {
         String platformRole = tenants.as(asUser, "", () -> jdbc.sql("SELECT role FROM platform_staff WHERE subject = ?")
                 .param(subject).query(String.class).optional().orElse(null));
         if (platformRole != null) {
-            return new CallerContext("", "", platformRole, List.of(), false);
+            return new CallerContext("", "", platformRole, List.of(), false, List.of());
         }
 
         // 1. as the user: their own active memberships, in any organization (policy "own memberships")
@@ -78,6 +82,6 @@ public class InternalContextController {
         // 4. the plan only reduces rights: without the MANAGER_ROLE module a manager acts as an agent
         String role = TenantContext.MANAGER.equals(chosen.role()) && !chosen.modules().contains("MANAGER_ROLE")
                 ? TenantContext.AGENT : chosen.role();
-        return new CallerContext(chosen.organizationId().toString(), chosen.status(), role, sites, chosen.readOnly());
+        return new CallerContext(chosen.organizationId().toString(), chosen.status(), role, sites, chosen.readOnly(), chosen.modules());
     }
 }

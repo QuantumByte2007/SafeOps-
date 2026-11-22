@@ -1,5 +1,7 @@
 package ma.ensa.appointmentservice.web;
 
+import ma.ensa.tiko.context.Module;
+
 import ma.ensa.appointmentservice.domain.AppointmentService;
 import ma.ensa.appointmentservice.web.Views.AppointmentView;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,22 +28,26 @@ public class AppointmentController {
         this.service = service;
     }
 
+    @Module(Module.NONE)
     @GetMapping
     public List<AppointmentView> bySite(@RequestParam String siteId) {
         return service.bySite(siteId);
     }
 
+    @Module(Module.NONE)
     @PostMapping
     @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CREATED)
     public AppointmentView book(@jakarta.validation.Valid @org.springframework.web.bind.annotation.RequestBody Views.BookRequest request) {
         return service.book(request);
     }
 
+    @Module(Module.NONE)
     @PostMapping("/{id}/complete")
     public AppointmentView complete(@PathVariable UUID id) {
         return service.complete(id);
     }
 
+    @Module(Module.NONE)
     @PostMapping("/{id}/no-show")
     public AppointmentView noShow(@PathVariable UUID id) {
         return service.noShow(id);

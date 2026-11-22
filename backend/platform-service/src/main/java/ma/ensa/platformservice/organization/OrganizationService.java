@@ -11,6 +11,7 @@ import ma.ensa.platformservice.organization.OrganizationDtos.StaffInput;
 import ma.ensa.platformservice.organization.OrganizationDtos.StaffMember;
 import ma.ensa.platformservice.organization.OrganizationDtos.UserView;
 import ma.ensa.platformservice.web.ApiException;
+import ma.ensa.tiko.context.Module;
 import ma.ensa.tiko.context.TenantContext;
 import ma.ensa.tiko.context.TenantContextHolder;
 import org.springframework.http.HttpStatus;
@@ -90,7 +91,7 @@ public class OrganizationService {
         if (plan.maxSites() != null && used >= plan.maxSites()) {
             throw new ApiException(HttpStatus.CONFLICT, "PLAN_LIMIT");
         }
-        boolean branded = plan.modules().contains("BRANDING");
+        boolean branded = caller.hasModule(Module.BRANDING);
         UUID id = UUID.randomUUID();
         jdbc.sql("""
                         INSERT INTO site (id, organization_id, name, city, address, short_name, color, tint, opens_at, closes_at, created_at)
@@ -114,8 +115,8 @@ public class OrganizationService {
         SiteView current = site(id);
         boolean colorChanged = (input.color() != null && !input.color().equalsIgnoreCase(current.color()))
                 || (input.tint() != null && !input.tint().equalsIgnoreCase(current.tint()));
-        if (colorChanged && !currentPlan(caller).modules().contains("BRANDING")) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "MODULE_LOCKED");
+        if (colorChanged) {
+            caller.requireModule(Module.BRANDING);
         }
         if (current.readOnly()) {
             throw new ApiException(HttpStatus.FORBIDDEN, "READ_ONLY");
@@ -167,8 +168,8 @@ public class OrganizationService {
     public Invitation invite(StaffInput input) {
         TenantContext caller = TenantContextHolder.require().requireRole(ORG_ADMIN);
         PlanView plan = currentPlan(caller);
-        if (MANAGER.equals(input.role()) && !plan.modules().contains("MANAGER_ROLE")) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "MODULE_LOCKED");
+        if (MANAGER.equals(input.role())) {
+            caller.requireModule(Module.MANAGER_ROLE);
         }
         long active = jdbc.sql(STAFF_COUNTED).query(Long.class).single();
         if (!ORG_ADMIN.equals(input.role()) && plan.maxStaff() != null && active >= plan.maxStaff()) {

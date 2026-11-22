@@ -91,6 +91,19 @@ public class TenantContextAutoConfiguration {
         return new HttpOrganizationStandingSource(signer, platformUrl, serviceName);
     }
 
+    /** The shared module check on every endpoint annotated with {@link Module}. */
+    @Bean
+    @ConditionalOnClass(name = "org.springframework.web.servlet.DispatcherServlet")
+    @ConditionalOnProperty(name = "tiko.context.filter-enabled", havingValue = "true", matchIfMissing = true)
+    org.springframework.web.servlet.config.annotation.WebMvcConfigurer moduleInterceptorConfigurer() {
+        return new org.springframework.web.servlet.config.annotation.WebMvcConfigurer() {
+            @Override
+            public void addInterceptors(org.springframework.web.servlet.config.annotation.InterceptorRegistry registry) {
+                registry.addInterceptor(new ModuleInterceptor());
+            }
+        };
+    }
+
     @Bean
     TenantAccessAdvice tenantAccessAdvice() {
         return new TenantAccessAdvice();

@@ -48,6 +48,7 @@ public class ContextSigner {
         headers.put(ContextHeaders.ROLE, context.role());
         headers.put(ContextHeaders.SITES, String.join(",", context.siteIds()));
         headers.put(ContextHeaders.READ_ONLY, Boolean.toString(context.readOnly()));
+        headers.put(ContextHeaders.MODULES, String.join(",", context.modules()));
         headers.put(ContextHeaders.TIMESTAMP, timestamp);
         headers.put(ContextHeaders.SIGNATURE, mac(canonical(context, method, path, timestamp)));
         return headers;
@@ -77,12 +78,14 @@ public class ContextSigner {
             throw new InvalidContextException("bad read-only flag");
         }
         String sites = header.apply(ContextHeaders.SITES);
+        String modules = header.apply(ContextHeaders.MODULES);
         TenantContext context = new TenantContext(
                 header.apply(ContextHeaders.SUBJECT), header.apply(ContextHeaders.EMAIL),
                 header.apply(ContextHeaders.ORGANIZATION), header.apply(ContextHeaders.ORGANIZATION_STATUS),
                 header.apply(ContextHeaders.ROLE),
                 sites == null || sites.isBlank() ? List.of() : Arrays.asList(sites.split(",")),
-                "true".equals(readOnly));
+                "true".equals(readOnly),
+                modules == null || modules.isBlank() ? List.of() : Arrays.asList(modules.split(",")));
         byte[] expected = mac(canonical(context, method, path, timestamp)).getBytes(StandardCharsets.US_ASCII);
         if (!MessageDigest.isEqual(expected, signature.getBytes(StandardCharsets.US_ASCII))) {
             throw new InvalidContextException("bad signature");
@@ -94,8 +97,9 @@ public class ContextSigner {
     }
 
     static String canonical(TenantContext c, String method, String path, String timestamp) {
-        return String.join("\n", "tiko-context-v1", method.toUpperCase(), path, timestamp, c.subject(), c.email(),
-                c.organizationId(), c.organizationStatus(), c.role(), String.join(",", c.siteIds()), Boolean.toString(c.readOnly()));
+        return String.join("\n", "tiko-context-v2", method.toUpperCase(), path, timestamp, c.subject(), c.email(),
+                c.organizationId(), c.organizationStatus(), c.role(), String.join(",", c.siteIds()), Boolean.toString(c.readOnly()),
+                String.join(",", c.modules()));
     }
 
     private String mac(String data) {

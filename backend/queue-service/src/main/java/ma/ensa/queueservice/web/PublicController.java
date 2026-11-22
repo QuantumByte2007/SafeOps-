@@ -1,5 +1,7 @@
 package ma.ensa.queueservice.web;
 
+import ma.ensa.tiko.context.Module;
+
 import jakarta.validation.Valid;
 import ma.ensa.queueservice.domain.PublicQueueService;
 import ma.ensa.queueservice.web.Views.PublicQueueView;
@@ -30,22 +32,26 @@ public class PublicController {
         this.service = service;
     }
 
+    @Module(Module.NONE)
     @GetMapping("/queues/{code}")
     public PublicQueueView queue(@PathVariable String code) {
         return service.queue(code);
     }
 
+    @Module(Module.NONE)
     @PostMapping("/queues/{code}/tickets")
     @ResponseStatus(HttpStatus.CREATED)
     public PublicTicketView take(@PathVariable String code, @Valid @RequestBody(required = false) TakeTicketRequest request) {
         return service.take(code, request == null ? null : request.name());
     }
 
+    @Module(Module.NONE)
     @GetMapping("/tickets/{id}")
     public PublicTicketView ticket(@PathVariable UUID id) {
         return service.ticket(id);
     }
 
+    @Module(Module.NONE)
     @PostMapping("/tickets/{id}/cancel")
     public PublicTicketView cancel(@PathVariable UUID id) {
         return service.cancel(id);

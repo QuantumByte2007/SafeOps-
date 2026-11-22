@@ -1,5 +1,7 @@
 package ma.ensa.platformservice.billing;
 
+import ma.ensa.tiko.context.Module;
+
 import ma.ensa.platformservice.billing.WebhookService.Outcome;
 import ma.ensa.platformservice.billing.provider.FakePaymentProvider;
 import ma.ensa.platformservice.billing.provider.PaymentProvider;
@@ -44,6 +46,7 @@ public class WebhookController {
     }
 
     /** /webhooks/stripe or /webhooks/fake: only the active provider's route exists (404 otherwise). */
+    @Module(Module.NONE)
     @PostMapping(path = "/webhooks/{provider}", consumes = MediaType.ALL_VALUE)
     public Map<String, String> webhook(@PathVariable("provider") String name, @RequestBody(required = false) byte[] rawBody,
                                        @RequestHeader(name = SignedEvents.HEADER, required = false) String signature) {
@@ -66,6 +69,7 @@ public class WebhookController {
      * unguessable secret). The event goes through the same signed webhook path as Stripe's.
      * Only while the fake provider is the active one.
      */
+    @Module(Module.NONE)
     @PostMapping("/payments/fake/complete")
     public Map<String, String> completeFake(@Valid @RequestBody FakeCompletion request) {
         if (!(provider instanceof FakePaymentProvider fake)) {

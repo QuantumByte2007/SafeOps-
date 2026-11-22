@@ -1,5 +1,7 @@
 package ma.ensa.platformservice.provider;
 
+import ma.ensa.tiko.context.Module;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import ma.ensa.platformservice.provider.ProviderService.OrganizationSummary;
@@ -28,26 +30,31 @@ public class ProviderController {
         this.provider = provider;
     }
 
+    @Module(Module.NONE)
     @GetMapping("/organizations")
     public List<OrganizationSummary> organizations() {
         return provider.organizations();
     }
 
+    @Module(Module.NONE)
     @GetMapping("/payments-to-review")
     public List<ProviderService.PaymentToReview> paymentsToReview() {
         return provider.paymentsToReview();
     }
 
+    @Module(Module.NONE)
     @PostMapping("/payments-to-review/{eventId}/resolve")
     public List<ProviderService.PaymentToReview> resolve(@PathVariable String eventId) {
         return provider.resolveReview(eventId);
     }
 
+    @Module(Module.NONE)
     @PostMapping("/organizations/{id}/suspend")
     public OrganizationSummary suspend(@PathVariable UUID id) {
         return provider.suspend(id);
     }
 
+    @Module(Module.NONE)
     @PostMapping("/organizations/{id}/lift")
     public OrganizationSummary lift(@PathVariable UUID id) {
         return provider.lift(id);
@@ -56,6 +63,7 @@ public class ProviderController {
     public record GraceInput(@NotNull LocalDate until) {
     }
 
+    @Module(Module.NONE)
     @PostMapping("/organizations/{id}/extend-grace")
     public OrganizationSummary extendGrace(@PathVariable UUID id, @Valid @RequestBody GraceInput input) {
         return provider.extendGrace(id, input.until());

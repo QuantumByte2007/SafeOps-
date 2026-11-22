@@ -1,5 +1,7 @@
 package ma.ensa.platformservice.billing;
 
+import ma.ensa.tiko.context.Module;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -29,17 +31,20 @@ public class BillingController {
         this.billing = billing;
     }
 
+    @Module(Module.NONE)
     @GetMapping
     public OrganizationBilling.Overview overview() {
         return billing.overview();
     }
 
     /** Opens the payment provider's checkout for everything owed; answers where to send the browser. */
+    @Module(Module.NONE)
     @PostMapping("/checkout")
     public Map<String, String> checkout() {
         return Map.of("redirectUrl", billing.checkout().redirectUrl());
     }
 
+    @Module(Module.NONE)
     @GetMapping("/plan-change")
     public PlanChanges.Change preview(@RequestParam String plan) {
         return billing.preview(plan);
@@ -48,6 +53,7 @@ public class BillingController {
     public record PlanInput(@NotBlank String plan) {
     }
 
+    @Module(Module.NONE)
     @PostMapping("/plan-change")
     public PlanChanges.Change change(@Valid @RequestBody PlanInput input) {
         return billing.change(input.plan());
@@ -56,11 +62,13 @@ public class BillingController {
     public record CancelInput(@NotNull Boolean cancel) {
     }
 
+    @Module(Module.NONE)
     @PostMapping("/cancellation")
     public OrganizationBilling.Overview cancellation(@Valid @RequestBody CancelInput input) {
         return billing.cancelAtPeriodEnd(input.cancel());
     }
 
+    @Module(Module.NONE)
     @GetMapping("/downgrade-choice")
     public PlanChanges.Choice choice() {
         return billing.choice();
@@ -69,6 +77,7 @@ public class BillingController {
     public record ChoiceInput(@NotNull List<UUID> siteIds, @NotNull List<UUID> staffIds) {
     }
 
+    @Module(Module.NONE)
     @PostMapping("/downgrade-choice")
     public PlanChanges.Choice confirm(@Valid @RequestBody ChoiceInput input) {
         return billing.confirm(input.siteIds(), input.staffIds());

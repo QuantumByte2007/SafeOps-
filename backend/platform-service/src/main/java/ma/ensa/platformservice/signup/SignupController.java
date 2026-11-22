@@ -1,5 +1,7 @@
 package ma.ensa.platformservice.signup;
 
+import ma.ensa.tiko.context.Module;
+
 import jakarta.validation.Valid;
 import ma.ensa.platformservice.signup.SignupDtos.OutboxMessage;
 import ma.ensa.platformservice.signup.SignupDtos.SignupCreated;
@@ -43,6 +45,7 @@ public class SignupController {
     public record PlanView(String code, int rank, Integer maxSites, Integer maxStaff, List<String> modules, Integer monthlyPrice) {
     }
 
+    @Module(Module.NONE)
     @GetMapping("/plans")
     public List<PlanView> plans() {
         return jdbc.sql("SELECT code, rank, max_sites, max_staff, modules, monthly_price_minor FROM plan ORDER BY rank")
@@ -52,30 +55,35 @@ public class SignupController {
                 .list();
     }
 
+    @Module(Module.NONE)
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
     public SignupCreated signup(@Valid @RequestBody SignupRequest request) {
         return signups.signup(request);
     }
 
+    @Module(Module.NONE)
     @PostMapping("/signup/verify")
     public Map<String, Boolean> verify(@Valid @RequestBody VerifyRequest request) {
         signups.verify(request.token());
         return Map.of("verified", true);
     }
 
+    @Module(Module.NONE)
     @GetMapping("/signup/{signupId}")
     public SignupStatus status(@PathVariable UUID signupId, @RequestHeader(SIGNUP_TOKEN) String token) {
         return signups.status(signupId, token);
     }
 
     /** Opens the payment provider's checkout for the first month; answers where to send the browser. */
+    @Module(Module.NONE)
     @PostMapping("/signup/{signupId}/checkout")
     public Map<String, String> checkout(@PathVariable UUID signupId, @RequestHeader(SIGNUP_TOKEN) String token) {
         return Map.of("redirectUrl", signups.startCheckout(signupId, token).redirectUrl());
     }
 
     /** SIMULATED e-mail only (404 otherwise). */
+    @Module(Module.NONE)
     @GetMapping("/signup/{signupId}/emails")
     public List<OutboxMessage> emails(@PathVariable UUID signupId, @RequestHeader(SIGNUP_TOKEN) String token) {
         return signups.outbox(signupId, token);

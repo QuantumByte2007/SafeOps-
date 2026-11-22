@@ -12,7 +12,7 @@ import java.util.List;
  * @param readOnly       the membership was kept read-only after a downgrade
  */
 public record TenantContext(String subject, String email, String organizationId, String organizationStatus,
-                            String role, List<String> siteIds, boolean readOnly) {
+                            String role, List<String> siteIds, boolean readOnly, List<String> modules) {
 
     public static final String AGENT = "AGENT";
     public static final String MANAGER = "MANAGER";
@@ -30,10 +30,38 @@ public record TenantContext(String subject, String email, String organizationId,
         organizationStatus = clean(organizationStatus);
         role = clean(role);
         siteIds = siteIds == null ? List.of() : siteIds.stream().map(TenantContext::clean).filter(s -> !s.isEmpty()).sorted().toList();
+        modules = modules == null ? List.of() : modules.stream().map(TenantContext::clean).filter(s -> !s.isEmpty()).distinct().sorted().toList();
+    }
+
+    /** Without modules (a caller whose plan has none, or a test that needs none). */
+    public TenantContext(String subject, String email, String organizationId, String organizationStatus,
+                         String role, List<String> siteIds, boolean readOnly) {
+        this(subject, email, organizationId, organizationStatus, role, siteIds, readOnly, List.of());
+    }
+
+    /** The same caller with the modules of their organization's plan. */
+    public TenantContext withModules(List<String> planModules) {
+        return new TenantContext(subject, email, organizationId, organizationStatus, role, siteIds, readOnly, planModules);
+    }
+
+    public boolean hasModule(String module) {
+        return modules.contains(module);
+    }
+
+    /**
+     * THE module check, shared by every service: the plan's optional modules travel in the
+     * signed context (resolved from the plan table on every request by the gateway). A plan only
+     * reduces rights: without the module, 403 MODULE_LOCKED.
+     */
+    public TenantContext requireModule(String module) {
+        if (!isService() && !hasModule(module)) {
+            throw new TenantAccessException(403, "MODULE_LOCKED");
+        }
+        return this;
     }
 
     public static TenantContext service(String name) {
-        return new TenantContext(name, "", "", "", SERVICE, List.of(), false);
+        return new TenantContext(name, "", "", "", SERVICE, List.of(), false, List.of());
     }
 
     public boolean isService() {
