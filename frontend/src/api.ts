@@ -5,12 +5,13 @@
  * api-gateway): signup, sign-in, organization, sites, staff, queues, the counter and the staff
  * side of appointments. There is no switch: that path is always the real one.
  *
- * What the backend does not do yet (step 2B) is split in two:
- *   - in the organization space it is NOT faked: the calls reject with NOT_CONNECTED and the
- *     screens say "not connected yet" (plan change, payments after signup, audit, reminders,
- *     ticket transfer);
- *   - the public customer pages and the platform console still run on the in-memory PROTOTYPE
- *     store (./api-memory.ts), and say so on screen.
+ * Since step 2C the platform console (provider: organizations, global audit, payments to
+ * review) is on the real backend as well. Plans, modules and limits are decided by the SERVER:
+ * the screens show a locked badge or a limit, and the server refuses the same thing again (403
+ * MODULE_LOCKED, 409 PLAN_LIMIT), with the code the screens translate.
+ *
+ * Only the public customer pages still run on the in-memory PROTOTYPE store (./api-memory.ts),
+ * and say so on screen.
  * The types and the error codes are the contract the screens rely on.
  */
 import * as memory from './api-memory';
@@ -26,8 +27,8 @@ export type PlanCode = 'ESSENTIEL' | 'PRO' | 'MULTI_SITES';
 export const PLAN_CODES: PlanCode[] = ['ESSENTIEL', 'PRO', 'MULTI_SITES'];
 
 /** Optional modules. Queues and appointments are in every plan. SMS is in none yet ("not active"). */
-export type ModuleCode = 'MANAGER_ROLE' | 'TICKET_TRANSFER' | 'BRANDING' | 'EXPORT' | 'REMINDERS' | 'AUDIT' | 'SMS';
-export const OPTIONAL_MODULES: ModuleCode[] = ['MANAGER_ROLE', 'TICKET_TRANSFER', 'BRANDING', 'EXPORT', 'REMINDERS', 'AUDIT', 'SMS'];
+export type ModuleCode = 'MANAGER_ROLE' | 'TICKET_TRANSFER' | 'BRANDING' | 'EXPORT' | 'REMINDERS' | 'FULL_STATS' | 'AUDIT' | 'SMS';
+export const OPTIONAL_MODULES: ModuleCode[] = ['MANAGER_ROLE', 'TICKET_TRANSFER', 'BRANDING', 'EXPORT', 'REMINDERS', 'FULL_STATS', 'AUDIT', 'SMS'];
 
 /** One row of the plan table. Limits are provisional: they live in data, never in screen code. */
 export type Plan = {
@@ -107,9 +108,27 @@ export const AUDIT_CODES = [
   'ORG_CREATED', 'PAYMENT_RECEIVED', 'STRIPE_EVENT_IGNORED', 'STATUS_CHANGED', 'STATUS_FORCED', 'TRANSITION_REFUSED',
   'SUSPENSION_REASON_CHANGED', 'SITE_CREATED', 'SITE_UPDATED', 'STAFF_INVITED', 'STAFF_DEACTIVATED', 'STAFF_REACTIVATED',
   'PLAN_UPGRADED', 'PLAN_DOWNGRADE_SCHEDULED', 'PLAN_DOWNGRADE_APPLIED', 'SELECTION_REQUIRED', 'SELECTION_CONFIRMED',
+  // written by the real backend
+  'EMAIL_VERIFIED', 'STAFF_ROLE_CHANGED', 'STAFF_REMOVED', 'CANCELLATION_SCHEDULED', 'CANCELLATION_WITHDRAWN', 'ORG_PURGED',
+  'PAYMENT_TO_REVIEW', 'PAYMENT_REVIEWED', 'GRACE_EXTENDED', 'SUPER_ADMIN_CREATED',
+  'SUPPORT_ACCESS_GRANTED', 'SUPPORT_ACCESS_REVOKED', 'SUPPORT_ACCESS_USED',
 ] as const;
 export type AuditCode = (typeof AUDIT_CODES)[number];
 export type AuditEntry = { id: string; at: string; actor: string; code: AuditCode; detail: string };
+/** Filters of the audit log, applied by the server. Dates are local days (yyyy-mm-dd, Casablanca). */
+export type AuditQuery = { organization?: string; actor?: string; code?: string; from?: string; to?: string };
+
+/** Simple statistics (every plan): today, as the server counts it. */
+export type SimpleStats = { day: string; waiting: number; servedToday: number; noShowToday: number; cancelledToday: number; ticketsToday: number };
+/** Full statistics (FULL_STATS module): per day and per queue over a period. */
+export type FullStats = {
+  from: string; to: string; busiestHour: number | null;
+  days: { day: string; tickets: number; served: number; noShow: number; cancelled: number; averageWaitMinutes: number | null }[];
+  queues: { queueId: number; queueName: string; tickets: number; served: number; averageWaitMinutes: number | null }[];
+};
+
+/** Support access granted by the ORG_ADMIN to the provider: expires, can be revoked, every use is audited. */
+export type SupportGrant = { id: string; grantedAt: string; grantedBy: string; expiresAt: string; revokedAt: string | null; revokedBy: string | null; active: boolean; uses: number };
 
 /** The banner every member sees, computed by the server: D-2 warning, or PAST_DUE with the suspension day. */
 export type BillingNotice = { notice: 'NONE' | 'DUE_SOON' | 'PAST_DUE'; dueDate: string | null; suspendOn: string | null };
@@ -179,6 +198,8 @@ export type OnboardingInput = { siteName: string; city: string; address: string;
 
 export type PlatformOrg = Organization & { sites: number; staff: number };
 export type PlatformAuditEntry = AuditEntry & { orgId: string; orgName: string };
+/** A provider event ignored as stale: maybe a real payment, a human checks it. */
+export type PaymentToReview = { eventId: string; organizationId: string; organizationName: string; eventCreatedAt: string; receivedAt: string; paymentId: string | null; amountMinor: number | null; paymentStatus: string | null };
 
 // ---------------------------------------------------------------- prototype controls
 
@@ -194,9 +215,7 @@ export const ERROR_CODES = [
   // sent by the real backend
   'UNAUTHENTICATED', 'NO_ORGANIZATION', 'PLATFORM_UNAVAILABLE', 'EMAIL_TAKEN', 'WEAK_PASSWORD', 'EMAIL_NOT_VERIFIED',
   'NOT_PENDING_PAYMENT', 'INVALID_TOKEN', 'QUEUE_HAS_TICKETS', 'CONFLICT', 'INVALID_TRANSITION',
-  'NOTHING_TO_PAY', 'PRICE_NOT_SET', 'PAYMENT_PROVIDER_UNAVAILABLE', 'UNAVAILABLE',
-  // a feature of the organization space the backend does not offer yet (step 2B)
-  'NOT_CONNECTED',
+  'NOTHING_TO_PAY', 'PRICE_NOT_SET', 'PAYMENT_PROVIDER_UNAVAILABLE', 'UNAVAILABLE', 'INVALID_INPUT', 'IDENTITY_UNAVAILABLE',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -208,12 +227,9 @@ export class ApiError extends Error {
 
 export type { Invitation, OutboxMessage } from './api-server';
 
-/** Organization-space features the backend does not offer yet (step 2B): refused, never faked. */
-const notConnected = (): Promise<never> => Promise.reject(new ApiError(501, 'NOT_CONNECTED'));
-
 /**
- * The in-memory PROTOTYPE store, complete. Used by the public customer pages and the platform
- * console (not connected yet), and by the tests of the business rules planned for step 2B.
+ * The in-memory PROTOTYPE store, complete. Used by the public customer pages (not connected yet)
+ * and by the tests of its business rules.
  */
 export const prototypeStore = {
   subscribe: memory.subscribe,
@@ -275,12 +291,20 @@ export const api = {
   staff: server.staff,
   inviteStaff: server.inviteStaff,
   setStaffActive: server.setStaffActive,
+  changeStaffRole: server.changeStaffRole,
+  removeStaff: server.removeStaff,
 
-  // organization space - not connected yet (step 2B)
-  transferTicket: (_ticketId: string, _toQueueId: string): Promise<Counter> => notConnected(),
-  reminders: (): Promise<{ available: boolean; enabled: boolean }> => notConnected(),
-  setReminders: (_on: boolean): Promise<{ available: boolean; enabled: boolean }> => notConnected(),
-  audit: (): Promise<AuditEntry[]> => notConnected(),
+  // plan modules: the server refuses them (403 MODULE_LOCKED) when the plan lacks them
+  transferTicket: server.transferTicket,
+  exportTickets: server.exportTickets,
+  stats: server.stats,
+  fullStats: server.fullStats,
+  audit: server.audit,
+  // every plan, the ORG_ADMIN: everything the organization has, before it leaves
+  fullExport: server.fullExport,
+  supportGrants: server.supportGrants,
+  grantSupport: server.grantSupport,
+  revokeSupport: server.revokeSupport,
 
   // billing (ORG_ADMIN) - real backend
   billing: server.billing,
@@ -311,13 +335,15 @@ export const api = {
   completeFakePayment: server.completeFakePayment,
   onboarding: server.onboarding,
 
-  // platform console - PROTOTYPE store (step 2B)
-  organizations: prototypeStore.organizations,
-  platformAudit: prototypeStore.platformAudit,
-  platformSuspend: prototypeStore.platformSuspend,
-  platformLift: prototypeStore.platformLift,
-  platformCancel: prototypeStore.platformCancel,
+  // platform console (SUPER_ADMIN, SUPPORT) - real backend; no customer data in any answer
+  platformMe: server.platformMe,
+  organizations: server.organizations,
+  platformAudit: server.platformAudit,
+  platformSuspend: server.platformSuspend,
+  platformLift: server.platformLift,
+  paymentsToReview: server.paymentsToReview,
+  resolvePaymentReview: server.resolvePaymentReview,
 
-  // PROTOTYPE only: the scenario switcher of the pages that still use the prototype store.
+  // PROTOTYPE only: the scenario switcher of the customer pages (still on the prototype store).
   prototype: prototypeStore.prototype,
 };

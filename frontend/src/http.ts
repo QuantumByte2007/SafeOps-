@@ -19,10 +19,11 @@ export function serverChanged() {
   listeners.forEach(listener => listener());
 }
 
-type Options = { auth?: boolean; headers?: Record<string, string> };
+/** text: the answer is returned as text (a CSV export), not parsed as JSON. */
+type Options = { auth?: boolean; headers?: Record<string, string>; text?: boolean };
 
 export async function http<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, options: Options = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json', ...options.headers };
+  const headers: Record<string, string> = { Accept: options.text ? 'text/csv, application/json' : 'application/json', ...options.headers };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (options.auth !== false) {
     const token = await accessToken();
@@ -46,6 +47,7 @@ export async function http<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: s
   }
   if (method !== 'GET') serverChanged();
   const text = response.status === 204 ? '' : await response.text();
+  if (options.text) return text as T;
   return (text ? JSON.parse(text) : undefined) as T;
 }
 

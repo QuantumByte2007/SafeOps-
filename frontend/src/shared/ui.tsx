@@ -34,22 +34,7 @@ export function StatTile({ title, value, sub, icon }: { title: string; value: st
   return <article className="stat-tile soft-card"><div className="stat-top"><span>{title}</span><i className="teal-text">{icon}</i></div><b>{value}</b>{sub && <small>{sub}</small>}</article>;
 }
 
-/**
- * In place of a feature the backend does not offer yet (step 2B). Nothing is faked: the screen
- * says the feature is not connected.
- */
-export function NotConnectedPanel({ title, text }: { title: string; text?: string }) {
-  const t = useT();
-  return (
-    <div className="soft-card empty-panel" data-testid="not-connected">
-      <Pill tone="gray">{t('notConnected.tag')}</Pill>
-      <h2>{title}</h2>
-      <p className="muted">{text ?? t('notConnected.text')}</p>
-    </div>
-  );
-}
-
-/** Marks example data (customer pages, platform console: still on the prototype store). */
+/** Marks example data (the customer pages: still on the prototype store). */
 export function PrototypeTag() {
   const t = useT();
   return <span className="proto-tag" title={t('proto.tagHint')}>{t('proto.tag')}</span>;

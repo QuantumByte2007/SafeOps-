@@ -6,8 +6,6 @@ import { useApi } from '../shared/use-api';
 import { Button, ErrorNote, LockedBadge, Pill, lowestPlanWith } from '../shared/ui';
 import { hasModule, useOrg } from './OrgSpace';
 
-const TRANSFER_CONNECTED = false;
-
 export function CounterPage() {
   const t = useT();
   const { site } = useOrg();
@@ -65,17 +63,16 @@ function CounterBoard({ queueId, onChoose }: { queueId: string; onChoose: (id: s
                   <button className="outline-action" onClick={() => run(api.served(current.id))}><Check size={16} /> {t('org.counter.served')}</button>
                   <button className="outline-action" onClick={() => run(api.noShow(current.id))}>{t('org.counter.noShow')}</button>
                 </div>
-                {/* ticket transfer is not offered by queue-service yet (step 2B) */}
-                {TRANSFER_CONNECTED ? <div className="transfer-row">
+                <div className="transfer-row" data-testid="transfer-row">
                   <Repeat2 size={16} />
-                  <select aria-label={t('org.counter.transferTo')} value={transferTo} onChange={e => setTransferTo(e.target.value)} disabled={!canTransfer || !c.otherQueues.length} className="plain-select">
+                  <select aria-label={t('org.counter.transferTo')} value={transferTo} onChange={e => setTransferTo(e.target.value)} disabled={!canTransfer || !c.otherQueues.length} className="plain-select" data-testid="transfer-to">
                     <option value="">{t('org.counter.transferTo')}</option>
                     {c.otherQueues.map(q => <option key={q.id} value={q.id}>{q.name}</option>)}
                   </select>
                   {/* the button stays clickable when locked so the server's 403 can be seen */}
-                  <button className="outline-action" disabled={canTransfer && !transferTo} onClick={() => run(api.transferTicket(current.id, transferTo || c.otherQueues[0]?.id || queueId))}>{t('org.counter.transfer')}</button>
+                  <button className="outline-action" disabled={canTransfer && !transferTo} onClick={() => { run(api.transferTicket(current.id, transferTo || c.otherQueues[0]?.id || queueId)); setTransferTo(''); }} data-testid="transfer">{t('org.counter.transfer')}</button>
                   {!canTransfer && <LockedBadge plan={lowestPlanWith('TICKET_TRANSFER', plans)} />}
-                </div> : <p className="muted small-print transfer-row" data-testid="transfer-not-connected"><Repeat2 size={16} /> {t('org.counter.transferLater')}</p>}
+                </div>
               </div>
             ) : (
               <div className="counter-empty small-empty">

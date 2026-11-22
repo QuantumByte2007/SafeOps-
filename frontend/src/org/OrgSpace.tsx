@@ -5,7 +5,7 @@
  */
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
-import { TriangleAlert, ArrowLeft, Building2, CalendarDays, ChevronDown, ChevronRight, History, LayoutDashboard, List, Lock, LogOut, Ticket, Users, Zap, type LucideIcon } from 'lucide-react';
+import { TriangleAlert, ArrowLeft, BarChart3, Building2, CalendarDays, ChevronDown, ChevronRight, History, LayoutDashboard, List, Lock, LogOut, Ticket, Users, Zap, type LucideIcon } from 'lucide-react';
 import { ApiError, api, type ModuleCode, type Plan, type Role, type Session, type Site } from '../api';
 import { login, logout } from '../auth';
 import { VocabularyProvider, errorText, formatDay, formatToday, useT, type TKey } from '../i18n';
@@ -17,9 +17,11 @@ import { AppointmentsPage } from './Appointments';
 import { QueuesPage } from './Queues';
 import { SitesPage } from './Sites';
 import { TeamPage } from './Team';
-import { AuditPage, PlanPage } from './Plan';
+import { PlanPage } from './Plan';
+import { AuditPage } from './Audit';
+import { StatsPage } from './Stats';
 
-export type Page = 'dashboard' | 'counter' | 'appointments' | 'queues' | 'sites' | 'team' | 'plan' | 'audit';
+export type Page = 'dashboard' | 'counter' | 'appointments' | 'queues' | 'stats' | 'sites' | 'team' | 'plan' | 'audit';
 
 type NavItem = { page: Page; icon: LucideIcon; roles: Role[]; module?: ModuleCode };
 const STAFF: Role[] = ['AGENT', 'MANAGER', 'ORG_ADMIN'];
@@ -28,6 +30,7 @@ const NAV: NavItem[] = [
   { page: 'counter', icon: Ticket, roles: STAFF },
   { page: 'appointments', icon: CalendarDays, roles: STAFF },
   { page: 'queues', icon: List, roles: ['MANAGER', 'ORG_ADMIN'] },
+  { page: 'stats', icon: BarChart3, roles: STAFF },
   { page: 'sites', icon: Building2, roles: ['ORG_ADMIN'] },
   { page: 'team', icon: Users, roles: ['MANAGER', 'ORG_ADMIN'] },
   { page: 'plan', icon: Zap, roles: ['ORG_ADMIN'] },
@@ -220,13 +223,14 @@ function ReadOnlyBanner() {
 function PageBody({ page }: { page: Page }) {
   const t = useT();
   const { site } = useOrg();
-  const needsSite: Page[] = ['dashboard', 'counter', 'appointments', 'queues'];
+  const needsSite: Page[] = ['dashboard', 'counter', 'appointments', 'queues', 'stats'];
   if (needsSite.includes(page) && !site) return <div className="soft-card empty-panel"><h2>{t('org.noSite.title')}</h2><p className="muted">{t('org.noSite.text')}</p></div>;
   switch (page) {
     case 'dashboard': return <DashboardPage />;
     case 'counter': return <CounterPage />;
     case 'appointments': return <AppointmentsPage />;
     case 'queues': return <QueuesPage />;
+    case 'stats': return <StatsPage />;
     case 'sites': return <SitesPage />;
     case 'team': return <TeamPage />;
     case 'plan': return <PlanPage />;

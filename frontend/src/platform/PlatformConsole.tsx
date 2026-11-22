@@ -1,18 +1,23 @@
 /**
- * Platform console (/platform/:page). SUPER_ADMIN sees every tenant and is the only one who can
- * suspend by hand (reason MANUAL), lift that suspension or cancel. SUPPORT sees the same, read-only.
- * Every status change goes through the platform's transition rules; refused ones land in the audit log.
+ * Platform console (/platform/:page), on the real backend. SUPER_ADMIN sees every organization and
+ * is the only one who can suspend by hand (reason MANUAL) or lift that suspension; SUPPORT sees the
+ * same, read-only (the server refuses every write of SUPPORT). Every status change goes through the
+ * platform's transition rules; refused ones land in the audit log.
+ *
+ * The provider's API answers organization-level data only (plan, status, usage, audit codes):
+ * never a customer's name, e-mail, ticket or appointment.
  */
 import { useState } from 'react';
 import { useLocation } from 'wouter';
-import { Building2, CalendarClock, History, Lock, ShieldCheck } from 'lucide-react';
-import { api, type PlatformOrg } from '../api';
-import { errorText, formatDate, formatDay, formatTime, formatToday, useT, type TKey } from '../i18n';
-import { filterAudit } from './audit-filter';
+import { Building2, History, Lock, ShieldCheck } from 'lucide-react';
+import { ApiError, api, type AuditQuery, type PlatformOrg } from '../api';
+import { login, logout } from '../auth';
+import { formatDate, formatDay, formatTime, formatToday, useT, type TKey } from '../i18n';
 import { useApi } from '../shared/use-api';
-import { Brand, ConfirmDialog, ErrorNote, Pill, PrototypeTag, StatTile, planName } from '../shared/ui';
+import { Brand, ConfirmDialog, ErrorNote, Pill, StatTile, planName } from '../shared/ui';
 import { Screen } from '../org/OrgSpace';
 import { STATUS_TONE } from '../org/Plan';
+import { AuditFilters } from '../org/Audit';
 
 type Page = 'organizations' | 'audit';
 const PAGES: { page: Page; icon: typeof Building2 }[] = [
@@ -23,13 +28,17 @@ const PAGES: { page: Page; icon: typeof Building2 }[] = [
 export function PlatformConsole({ page }: { page: string }) {
   const t = useT();
   const [, navigate] = useLocation();
-  const scenario = useApi(() => api.prototype.scenario(), []);
-  const role = scenario.data?.role;
+  const me = useApi(() => api.platformMe(), []);
+  const current: Page = page === 'audit' ? 'audit' : 'organizations';
+  if (me.error instanceof ApiError && me.error.code === 'UNAUTHENTICATED') {
+    return <Screen eyebrowKey="platform.eyebrow" titleKey="org.gate.signIn.title" textKey="org.gate.signIn.text" action={['org.gate.signIn.action', () => login(`/platform/${current}`)]} />;
+  }
+  if (me.error) return <Screen eyebrowKey="platform.eyebrow" titleKey="org.gate.unavailable.title" textKey="org.gate.unavailable.text" />;
+  const role = me.data?.role;
   if (!role) return null;
   if (role !== 'SUPER_ADMIN' && role !== 'SUPPORT') {
-    return <Screen eyebrowKey="platform.eyebrow" titleKey="platform.forbidden.title" textKey="platform.forbidden.text" />;
+    return <Screen eyebrowKey="platform.eyebrow" titleKey="platform.forbidden.title" textKey="platform.forbidden.text" action={['org.signOut', logout]} />;
   }
-  const current: Page = page === 'audit' ? 'audit' : 'organizations';
   const readOnly = role === 'SUPPORT';
   return (
     <div className="tenant-shell">
@@ -41,12 +50,12 @@ export function PlatformConsole({ page }: { page: string }) {
             <button key={p} className={current === p ? 'active' : ''} onClick={() => navigate(`/platform/${p}`)} data-testid={`platform-nav-${p}`}><Icon size={17} />{t(`platform.nav.${p}` as TKey)}</button>
           ))}
         </nav>
-        <div className="sidebar-bottom"><div className="agent-card"><span className="agent-avatar">{readOnly ? 'SU' : 'SA'}</span><span><b>{t(`role.${role}` as TKey)}</b><small>{t('platform.allTenants')}</small></span></div></div>
+        <div className="sidebar-bottom"><div className="agent-card"><span className="agent-avatar">{readOnly ? 'SU' : 'SA'}</span><span><b>{me.data!.name}</b><small>{t(`role.${role}` as TKey)}</small></span></div></div>
       </aside>
       <main className="tenant-main">
         <header className="tenant-topbar">
           <div className="crumb"><span>{t('platform.eyebrow')}</span></div>
-          <div className="topbar-right"><PrototypeTag /><span className="today-label">{formatToday()}</span></div>
+          <div className="topbar-right"><span className="today-label">{formatToday()}</span><button className="icon-button" onClick={logout} aria-label={t('org.signOut')} title={t('org.signOut')}><Lock size={16} /></button></div>
         </header>
         <section className="tenant-content">
           {readOnly && <div className="status-banner amber" data-testid="support-read-only"><Lock size={18} /><span>{t('platform.readOnly')}</span></div>}
@@ -60,7 +69,7 @@ export function PlatformConsole({ page }: { page: string }) {
 
 // ---------------------------------------------------------------- organizations
 
-type Action = { kind: 'suspend' | 'lift' | 'cancel'; org: PlatformOrg };
+type Action = { kind: 'suspend' | 'lift'; org: PlatformOrg };
 
 function Organizations({ readOnly }: { readOnly: boolean }) {
   const t = useT();
@@ -73,7 +82,7 @@ function Organizations({ readOnly }: { readOnly: boolean }) {
     if (!action) return;
     const { kind, org } = action;
     setAction(null); setError(null);
-    (kind === 'suspend' ? api.platformSuspend(org.id) : kind === 'lift' ? api.platformLift(org.id) : api.platformCancel(org.id)).catch(setError);
+    (kind === 'suspend' ? api.platformSuspend(org.id) : api.platformLift(org.id)).catch(setError);
   };
 
   if (orgs.error) return <ErrorNote error={orgs.error} />;
@@ -100,11 +109,10 @@ function Organizations({ readOnly }: { readOnly: boolean }) {
                 <td>{o.dueDate ? formatDay(o.dueDate) : '—'}</td>
                 {!readOnly && (
                   <td className="row-actions">
-                    {/* every button stays available so a refused transition can be seen in the audit log */}
+                    {/* stays available so a refused transition can be seen in the audit log */}
                     {o.status === 'SUSPENDED' && o.suspensionReason === 'MANUAL'
                       ? <button className="text-link" onClick={() => setAction({ kind: 'lift', org: o })}>{t('platform.lift')}</button>
                       : <button className="text-link" onClick={() => setAction({ kind: 'suspend', org: o })}>{t('platform.suspend')}</button>}
-                    <button className="text-link danger-link" onClick={() => setAction({ kind: 'cancel', org: o })}>{t('platform.cancel')}</button>
                   </td>
                 )}
               </tr>
@@ -112,8 +120,8 @@ function Organizations({ readOnly }: { readOnly: boolean }) {
           </tbody>
         </table>
       </div>
-      <p className="muted small-print"><ShieldCheck size={13} /> {t('platform.rules')}</p>
-      <DailyJob />
+      <p className="muted small-print"><ShieldCheck size={13} /> {t('platform.rules')} {t('platform.staffNote')}</p>
+      <PaymentsToReview readOnly={readOnly} />
       {action && (
         <ConfirmDialog
           title={t(`platform.${action.kind}.title` as TKey, { name: action.org.name })}
@@ -127,57 +135,63 @@ function Organizations({ readOnly }: { readOnly: boolean }) {
   );
 }
 
-/** PROTOTYPE: the daily job normally runs alone every night (Africa/Casablanca). */
-function DailyJob() {
+/** Provider events ignored as stale (out of order): maybe a real payment, a human checks each one. */
+function PaymentsToReview({ readOnly }: { readOnly: boolean }) {
   const t = useT();
-  const [result, setResult] = useState<{ date: string; changed: number } | null>(null);
+  const items = useApi(() => api.paymentsToReview(), []);
   const [error, setError] = useState<unknown>(null);
-  const run = (when: 'today' | 'dueDate' | 'dueDatePlus3') => { setError(null); api.prototype.runDailyJob(when).then(setResult).catch(setError); };
+  const list = items.data ?? [];
   return (
-    <section className="soft-card job-card" data-testid="daily-job">
-      <div className="counter-section-head"><div><div className="label"><PrototypeTag /> {t('platform.job.eyebrow')}</div><h2><CalendarClock size={18} /> {t('platform.job.title')}</h2></div></div>
-      <p className="muted">{t('platform.job.text')}</p>
-      <div className="job-buttons">
-        <button className="outline-action" onClick={() => run('today')}>{t('platform.job.today')}</button>
-        <button className="outline-action" onClick={() => run('dueDate')}>{t('platform.job.dueDate')}</button>
-        <button className="outline-action" onClick={() => run('dueDatePlus3')}>{t('platform.job.plus3')}</button>
+    <>
+      <h2 className="sub-heading">{t('platform.review.title')} <Pill tone={list.length ? 'amber' : 'green'}>{list.length}</Pill></h2>
+      <ErrorNote error={error ?? items.error} />
+      <div className="table-card soft-card" data-testid="payments-to-review">
+        <table>
+          <thead><tr><th>{t('platform.org')}</th><th>{t('platform.review.event')}</th><th>{t('platform.review.received')}</th><th>{t('platform.review.payment')}</th>{!readOnly && <th />}</tr></thead>
+          <tbody>
+            {list.length ? list.map(r => (
+              <tr key={r.eventId}>
+                <td>{r.organizationName}</td>
+                <td>{r.eventId}<small className="cell-sub">{formatDate(r.eventCreatedAt, 'short')} {formatTime(r.eventCreatedAt)}</small></td>
+                <td className="table-time">{formatDate(r.receivedAt, 'short')} {formatTime(r.receivedAt)}</td>
+                <td>{r.paymentStatus ?? '—'}{r.amountMinor !== null && <small className="cell-sub">{(r.amountMinor / 100).toFixed(2)} MAD</small>}</td>
+                {!readOnly && <td><button className="text-link" onClick={() => { setError(null); api.resolvePaymentReview(r.eventId).catch(setError); }}>{t('platform.review.resolve')}</button></td>}
+              </tr>
+            )) : <tr><td colSpan={readOnly ? 4 : 5} className="muted">{t('platform.review.empty')}</td></tr>}
+          </tbody>
+        </table>
       </div>
-      {result && <p className="inline-confirm" role="status">{t('platform.job.result', { n: result.changed, date: formatDay(result.date) })}</p>}
-      <ErrorNote error={error} />
-    </section>
+    </>
   );
 }
 
-// ---------------------------------------------------------------- audit log (all tenants)
+// ---------------------------------------------------------------- audit log (all organizations)
 
 function AuditLog() {
   const t = useT();
-  const entries = useApi(() => api.platformAudit(), []);
-  const [orgId, setOrgId] = useState('');
-  const [onlyRefused, setOnlyRefused] = useState(false);
-  if (entries.error) return <p className="safe-note" role="alert">{errorText(t, entries.error)}</p>;
-  const all = entries.data ?? [];
-  const orgs = [...new Map(all.map(e => [e.orgId, e.orgName])).entries()];
-  const rows = filterAudit(all, { orgId, onlyRefused });
+  const orgs = useApi(() => api.organizations(), []);
+  const [query, setQuery] = useState<AuditQuery>({});
+  const entries = useApi(() => api.platformAudit(query), [query.organization, query.code, query.actor, query.from, query.to]);
+  const rows = entries.data ?? [];
   return (
     <>
-      <div className="filter-bar soft-card">
-        <select className="plain-select" value={orgId} onChange={e => setOrgId(e.target.value)} aria-label={t('platform.org')}>
+      <AuditFilters query={query} onChange={setQuery}>
+        <select className="plain-select" value={query.organization ?? ''} onChange={e => setQuery({ ...query, organization: e.target.value || undefined })} aria-label={t('platform.org')} data-testid="audit-org">
           <option value="">{t('platform.audit.allOrgs')}</option>
-          {orgs.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+          {(orgs.data ?? []).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
-        <label className="choice-inline"><input type="checkbox" checked={onlyRefused} onChange={e => setOnlyRefused(e.target.checked)} /> {t('platform.audit.onlyRefused')}</label>
-        <div className="filter-date">{t('platform.audit.count', { n: rows.length })}</div>
-      </div>
+      </AuditFilters>
+      <ErrorNote error={entries.error} />
       <div className="table-card soft-card">
+        <div className="table-caption"><span>{t('platform.nav.audit')}</span><span>{t('platform.audit.count', { n: rows.length })}</span></div>
         <table>
           <thead><tr><th>{t('org.audit.when')}</th><th>{t('platform.org')}</th><th>{t('org.audit.actor')}</th><th>{t('org.audit.action')}</th><th>{t('org.audit.detail')}</th></tr></thead>
           <tbody>
             {rows.length ? rows.map(a => (
               <tr key={a.id} className={a.code === 'TRANSITION_REFUSED' ? 'refused-row' : ''}>
-                <td className="table-time">{formatDate(a.at, 'short')} {formatTime(a.at)}</td><td>{a.orgName}</td><td>{a.actor}</td><td>{t(`audit.${a.code}` as TKey)}</td><td>{a.detail}</td>
+                <td className="table-time">{formatDate(a.at, 'short')} {formatTime(a.at)}</td><td>{a.orgName || t('platform.audit.platform')}</td><td>{a.actor}</td><td>{t(`audit.${a.code}` as TKey)}</td><td>{a.detail}</td>
               </tr>
-            )) : <tr><td colSpan={5} className="muted">{t('platform.audit.empty')}</td></tr>}
+            )) : <tr><td colSpan={5} className="muted">{entries.data ? t('platform.audit.empty') : t('common.loading')}</td></tr>}
           </tbody>
         </table>
       </div>

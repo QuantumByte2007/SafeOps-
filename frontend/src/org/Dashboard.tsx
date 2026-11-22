@@ -18,7 +18,7 @@ export function DashboardPage() {
       {stats.data && (
         <div className="stat-grid">
           <StatTile title={t('org.dashboard.waiting')} value={String(stats.data.waiting)} icon={<Users size={18} />} />
-          <StatTile title={t('org.dashboard.served')} value={stats.data.servedToday === null ? '—' : String(stats.data.servedToday)} sub={stats.data.servedToday === null ? t('org.dashboard.servedLater') : undefined} icon={<CheckCircle2 size={18} />} />
+          <StatTile title={t('org.dashboard.served')} value={stats.data.servedToday === null ? '—' : String(stats.data.servedToday)} icon={<CheckCircle2 size={18} />} />
           <StatTile title={t('org.dashboard.appointments')} value={String(stats.data.appointmentsToday)} icon={<CalendarDays size={18} />} />
           <StatTile title={t('org.dashboard.openQueues')} value={String(stats.data.openQueues)} icon={<List size={18} />} />
         </div>

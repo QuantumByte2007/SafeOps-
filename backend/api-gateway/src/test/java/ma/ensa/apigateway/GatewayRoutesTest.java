@@ -43,7 +43,12 @@ class GatewayRoutesTest {
             "/api/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/no-show",
             "/api/site-hours/0f8fad5b-d9cb-469f-a165-70867728950e",
             "/api/appointments",
-            "/api/appointments/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/complete");
+            "/api/appointments/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/complete",
+            // step 2C: plan modules and exports
+            "/api/stats", "/api/stats/full", "/api/export/full", "/api/tickets/export",
+            "/api/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/transfer",
+            "/api/appointments/export", "/api/appointments/export/full",
+            "/api/platform/audit", "/api/platform/admin/audit", "/api/platform/support-access", "/api/platform/export/full");
 
     private static Map<String, String> uriByRoute;
     private static Map<String, List<String>> patternsByRoute;
@@ -116,7 +121,7 @@ class GatewayRoutesTest {
 
     @Test
     void routesGoToTheExpectedServices() {
-        assertEquals(Set.of("appointment-service", "platform-service", "queue-tickets", "queue-queues", "queue-site-hours", "queue-public"),
+        assertEquals(Set.of("appointment-service", "platform-service", "queue-tickets", "queue-queues", "queue-site-hours", "queue-public", "queue-stats"),
                 uriByRoute.keySet());
         assertTrue(uriByRoute.get("appointment-service").contains("APPOINTMENT_SERVICE_URL"));
         assertTrue(uriByRoute.get("platform-service").contains("PLATFORM_SERVICE_URL"));
@@ -124,6 +129,7 @@ class GatewayRoutesTest {
         assertTrue(uriByRoute.get("queue-queues").contains("QUEUE_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-site-hours").contains("QUEUE_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-public").contains("QUEUE_SERVICE_URL"));
+        assertTrue(uriByRoute.get("queue-stats").contains("QUEUE_SERVICE_URL"));
     }
 
     /** Services that do not verify the signed context must not be reachable, nor backend-only paths. */

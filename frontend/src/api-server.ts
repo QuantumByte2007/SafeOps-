@@ -2,12 +2,14 @@
  * The real backend, through the api-gateway. Only ./api.ts imports this file; screens never do.
  * It turns the server's answers into the types of ./api.ts, so the screens do not change.
  *
- *   /api/platform/**      platform-service: plans, signup, me, sites, staff
- *   /api/queues, /api/tickets            queue-service (staff side)
+ *   /api/platform/**      platform-service: plans, signup, me, sites, staff, billing, audit, support access
+ *   /api/platform/admin/**               platform-service: the provider's console
+ *   /api/queues, /api/tickets, /api/stats queue-service (staff side)
  *   /api/appointments                    appointment-service (staff side)
  */
 import {
-  ApiError, type BillingOverview, type DowngradeChoice, type PlanChange,
+  ApiError, type AuditEntry, type AuditQuery, type BillingOverview, type DowngradeChoice, type FullStats, type PaymentToReview,
+  type PlanChange, type PlatformAuditEntry, type PlatformOrg, type Role, type SimpleStats, type SupportGrant,
   type Appointment, type Checkout, type Counter, type Dashboard, type OnboardingInput, type OrgStatus, type OrgType,
   type Plan, type PlanCode, type Queue, type QueueInput, type Session, type SignupDraft, type Site, type SiteInput,
   type StaffInput, type StaffMember, type Ticket,
@@ -22,7 +24,7 @@ type ServerMe = { user: Session['user']; org: Session['org'] | null; plan: Serve
 type ServerQueue = { id: number; siteId: string; name: string; prefix: string; counter: string; avgServiceMinutes: number; waiting: number; estimatedWaitMinutes: number; open: boolean };
 type ServerTicket = { id: string; code: string; status: Ticket['status']; queueId: number; queueName: string; counter: string; customerName: string | null; position: number; estimatedWaitMinutes: number; createdAt: string; calledAt: string | null };
 type ServerCounter = { queue: ServerQueue; current: ServerTicket | null; waiting: ServerTicket[] };
-type ServerAppointment = { id: string; siteId: string; queueId: number; startsAt: string; reason: string; status: Appointment['status']; createdAt: string };
+type ServerAppointment = { id: string; siteId: string; queueId: number; startsAt: string; reason: string; status: Appointment['status']; createdAt: string; customerName: string | null };
 type ServerSignupStatus = {
   organizationId: string; organizationName: string; type: OrgType; plan: PlanCode; status: OrgStatus; email: string; emailVerified: boolean;
   checkout: { plan: PlanCode; monthlyPriceMinor: number | null; periodStart: string; periodEnd: string; days: number; daysInMonth: number; nextFullPayment: string };
@@ -90,8 +92,8 @@ export async function siteAppointments(siteId: string): Promise<Appointment[]> {
   const siteName = siteList.find(s => s.id === siteId)?.name ?? '';
   return list.map(a => ({
     id: a.id, siteId: a.siteId, siteName, queueId: String(a.queueId), queueName: queueList.find(q => q.id === String(a.queueId))?.name ?? '',
-    // the customer's name and e-mail come with public booking (step 2B)
-    startsAt: a.startsAt, reason: a.reason, customerName: '', email: '', status: a.status, orgType: me.org.type, readOnly: false,
+    // the customer's e-mail stays on the server (it is only used for the reminder)
+    startsAt: a.startsAt, reason: a.reason, customerName: a.customerName ?? '', email: '', status: a.status, orgType: me.org.type, readOnly: false,
   }));
 }
 
@@ -102,22 +104,30 @@ async function closeAppointment(id: string, action: 'complete' | 'no-show'): Pro
 export const completeAppointment = (id: string) => closeAppointment(id, 'complete');
 export const noShowAppointment = (id: string) => closeAppointment(id, 'no-show');
 
-/** CSV of the site's appointments, built from the server's list (EXPORT module). */
-export async function exportAppointments(siteId: string, canExport: boolean): Promise<string> {
-  if (!canExport) throw new ApiError(403, 'MODULE_LOCKED');
-  const rows = await siteAppointments(siteId);
-  const cell = (v: string) => `"${v.replace(/"/g, '""')}"`;
-  return ['startsAt;queue;reason;status', ...rows.map(a => [a.startsAt, a.queueName, a.reason, a.status].map(cell).join(';'))].join('\n');
-}
+/** CSV of the site's appointments, made by the server (EXPORT module: 403 MODULE_LOCKED without it). */
+export const exportAppointments = (siteId: string) =>
+  http<string>('GET', `/api/appointments/export?siteId=${encodeURIComponent(siteId)}`, undefined, { text: true });
 
-/** Waiting and open queues from queue-service, appointments from appointment-service. */
+/** CSV of the site's tickets over a period, made by the server (EXPORT module). */
+export const exportTickets = (siteId: string, from: string, to: string) =>
+  http<string>('GET', `/api/tickets/export?siteId=${encodeURIComponent(siteId)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, undefined, { text: true });
+
+/** Moves the ticket to the end of another queue of the site (TICKET_TRANSFER module). The counter it left is answered. */
+export const transferTicket = async (ticketId: string, toQueueId: string) =>
+  counterView(await http<ServerCounter>('POST', `/api/tickets/${encodeURIComponent(ticketId)}/transfer`, { toQueueId: Number(toQueueId) }));
+
+/** Simple statistics (every plan) and full statistics (FULL_STATS module), counted by queue-service. */
+export const stats = (siteId: string) => http<SimpleStats>('GET', `/api/stats?siteId=${encodeURIComponent(siteId)}`);
+export const fullStats = (siteId: string, from: string, to: string) =>
+  http<FullStats>('GET', `/api/stats/full?siteId=${encodeURIComponent(siteId)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+
+/** Waiting, served and open queues from queue-service, appointments from appointment-service. */
 export async function dashboard(siteId: string): Promise<Dashboard> {
-  const [queueList, appointments] = await Promise.all([queues(siteId), siteAppointments(siteId)]);
+  const [queueList, appointments, today] = await Promise.all([queues(siteId), siteAppointments(siteId), stats(siteId)]);
   const day = todayInCasablanca();
   return {
     waiting: queueList.reduce((n, q) => n + q.waiting, 0),
-    // not counted by the server yet (statistics come with step 2B)
-    servedToday: null,
+    servedToday: today.servedToday,
     appointmentsToday: appointments.filter(a => a.status === 'BOOKED' && dayOf(a.startsAt) === day).length,
     openQueues: queueList.filter(q => q.open).length,
   };
@@ -126,6 +136,69 @@ export async function dashboard(siteId: string): Promise<Dashboard> {
 export const staff = () => http<StaffMember[]>('GET', '/api/platform/staff');
 export const inviteStaff = (input: StaffInput) => http<Invitation>('POST', '/api/platform/staff', input);
 export const setStaffActive = (id: string, active: boolean) => http<StaffMember[]>('PUT', `/api/platform/staff/${encodeURIComponent(id)}/active`, { active });
+/** MANAGER needs the MANAGER_ROLE module; the last active ORG_ADMIN cannot be changed (409 LAST_ADMIN). */
+export const changeStaffRole = (id: string, role: Role, siteIds: string[]) =>
+  http<StaffMember[]>('PUT', `/api/platform/staff/${encodeURIComponent(id)}/role`, { role, siteIds });
+export const removeStaff = (id: string) => http<StaffMember[]>('DELETE', `/api/platform/staff/${encodeURIComponent(id)}`);
+
+/** The organization's own audit log (ORG_ADMIN, AUDIT module: Multi-sites). */
+export const audit = (query: AuditQuery = {}) => http<AuditEntry[]>('GET', `/api/platform/audit${queryString(query)}`);
+
+function queryString(query: Record<string, string | undefined>) {
+  const params = new URLSearchParams();
+  Object.entries(query).forEach(([k, v]) => { if (v) params.set(k, v); });
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}
+
+/**
+ * Everything the organization has (every plan, ORG_ADMIN), from the three services, in one JSON
+ * document: what an organization takes with it before it cancels.
+ */
+export async function fullExport(): Promise<string> {
+  const [platform, queueData, appointments] = await Promise.all([
+    http<unknown>('GET', '/api/platform/export/full'), http<unknown>('GET', '/api/export/full'), http<unknown>('GET', '/api/appointments/export/full'),
+  ]);
+  return JSON.stringify({ exportedAt: new Date().toISOString(), platform, queues: queueData, appointments }, null, 2);
+}
+
+/** Support access (ORG_ADMIN): 1 to 72 hours, 24 by default. */
+export const supportGrants = () => http<SupportGrant[]>('GET', '/api/platform/support-access');
+export const grantSupport = (hours: number) => http<SupportGrant[]>('POST', '/api/platform/support-access', { hours });
+export const revokeSupport = (id: string) => http<SupportGrant[]>('POST', `/api/platform/support-access/${encodeURIComponent(id)}/revoke`);
+
+// ---------------------------------------------------------------- the provider's console (SUPER_ADMIN, SUPPORT)
+
+type ServerOrgSummary = {
+  id: string; name: string; type: OrgType; plan: PlanCode; pendingPlan: PlanCode | null; status: OrgStatus; suspensionReason: 'UNPAID' | 'MANUAL' | null;
+  dueDate: string | null; graceUntil: string | null; cancelAtPeriodEnd: boolean; createdAt: string; usage: { sites: number; activeStaff: number };
+};
+type ServerAuditEntry = { id: string; at: string; organizationId: string | null; organizationName: string | null; actor: string; code: string; detail: string };
+
+/** Who is signed in, when it is not a member of an organization (the provider's staff). */
+export async function platformMe(): Promise<{ name: string; role: Role }> {
+  const me = await http<ServerMe>('GET', '/api/platform/me');
+  return { name: me.user.name, role: me.user.role };
+}
+
+const platformOrg = (o: ServerOrgSummary): PlatformOrg => ({
+  id: o.id, name: o.name, type: o.type, plan: o.plan, pendingPlan: o.pendingPlan, status: o.status, suspensionReason: o.suspensionReason,
+  dueDate: o.dueDate, createdAt: o.createdAt, selectionRequired: false, sites: o.usage.sites, staff: o.usage.activeStaff,
+});
+
+export const organizations = async () => (await http<ServerOrgSummary[]>('GET', '/api/platform/admin/organizations')).map(platformOrg);
+export const platformSuspend = async (orgId: string) => platformOrg(await http<ServerOrgSummary>('POST', `/api/platform/admin/organizations/${encodeURIComponent(orgId)}/suspend`));
+export const platformLift = async (orgId: string) => platformOrg(await http<ServerOrgSummary>('POST', `/api/platform/admin/organizations/${encodeURIComponent(orgId)}/lift`));
+
+/** The global audit log, filtered by the server (organization, actor, dates, action code). */
+export const platformAudit = async (query: AuditQuery = {}): Promise<PlatformAuditEntry[]> =>
+  (await http<ServerAuditEntry[]>('GET', `/api/platform/admin/audit${queryString(query)}`)).map(e => ({
+    id: e.id, at: e.at, actor: e.actor, code: e.code as AuditEntry['code'], detail: e.detail, orgId: e.organizationId ?? '', orgName: e.organizationName ?? '',
+  }));
+
+export const paymentsToReview = () => http<PaymentToReview[]>('GET', '/api/platform/admin/payments-to-review');
+export const resolvePaymentReview = (eventId: string) =>
+  http<PaymentToReview[]>('POST', `/api/platform/admin/payments-to-review/${encodeURIComponent(eventId)}/resolve`);
 
 // ---------------------------------------------------------------- signup
 

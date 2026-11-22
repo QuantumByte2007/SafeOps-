@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useSearch } from 'wouter';
 import { Check, CreditCard, LoaderCircle, ShieldCheck } from 'lucide-react';
-import { ApiError, api, OPTIONAL_MODULES, type Invoice, type OrgStatus, type PlanChange, type PlanCode } from '../api';
-import { formatDate, formatDay, formatTime, useT, type TKey } from '../i18n';
+import { api, OPTIONAL_MODULES, type Invoice, type OrgStatus, type PlanChange, type PlanCode } from '../api';
+import { formatDay, useT, type TKey } from '../i18n';
 import { serverChanged } from '../http';
 import { useApi } from '../shared/use-api';
-import { Button, ConfirmDialog, ErrorNote, LockedBadge, NotConnectedPanel, Pill, planName, type Tone } from '../shared/ui';
-import { LockedPanel, hasModule, useOrg } from './OrgSpace';
+import { Button, ConfirmDialog, ErrorNote, LockedBadge, Pill, planName, type Tone } from '../shared/ui';
+import { hasModule, useOrg } from './OrgSpace';
+import { DataAndSupport } from './DataAndSupport';
 import { DowngradeChoicePanel } from './DowngradeChoice';
 
 export const STATUS_TONE: Record<OrgStatus, Tone> = { PENDING_PAYMENT: 'amber', ACTIVE: 'green', PAST_DUE: 'amber', SUSPENDED: 'red', CANCELLED: 'gray' };
@@ -72,7 +73,7 @@ export function PlanPage() {
           {b.status === 'SUSPENDED' && <p className="muted">{t(b.suspensionReason === 'MANUAL' ? 'org.banner.suspendedManual' : 'org.banner.suspendedUnpaid')}</p>}
           {b.canPay && <Button kind="teal" onClick={pay} disabled={paying} testId="billing-pay"><CreditCard size={16} /> {paying ? t('org.plan.paying') : t('billing.pay')}</Button>}
           <div className="quota-row"><div><b>{t('org.plan.sites')}</b><span>{plan.maxSites ?? t('common.unlimited')}</span></div></div>
-          <div className="quota-row"><div><b>{t('org.plan.staff')}</b><span>{plan.maxStaff ?? t('common.unlimited')}</span></div></div>
+          <div className="quota-row"><div><b>{t('org.plan.staff')}</b><span>{plan.maxStaff ?? t('common.unlimited')}</span></div><small className="muted">{t('org.plan.adminsNotCounted')}</small></div>
           <ul className="module-list">
             {OPTIONAL_MODULES.map(m => (
               <li key={m}>{hasModule(session, m) ? <Check size={15} className="teal-text" /> : <span className="module-off">—</span>}{t(`module.${m}` as TKey)}{m === 'SMS' && <LockedBadge plan={null} />}</li>
@@ -115,6 +116,8 @@ export function PlanPage() {
         ))}
       </div>
 
+      <DataAndSupport />
+
       {(b.status === 'ACTIVE' || b.status === 'PAST_DUE') && (
         <section className="settings-card soft-card" data-testid="cancellation">
           <div className="setting-row">
@@ -143,26 +146,5 @@ export function PlanPage() {
           confirm={t('billing.cancelButton')} onClose={() => setConfirmCancel(false)} onConfirm={() => cancellation(true)} />
       )}
     </>
-  );
-}
-
-export function AuditPage() {
-  const t = useT();
-  const { session } = useOrg();
-  const entries = useApi(() => api.audit(), [session.plan.code]);
-  // the menu shows the page as locked, and the api refuses it on its own (403)
-  if (!hasModule(session, 'AUDIT')) return <LockedPanel module="AUDIT" error={entries.error} />;
-  if (entries.error instanceof ApiError && entries.error.code === 'NOT_CONNECTED') return <NotConnectedPanel title={t('org.nav.audit')} />;
-  if (entries.error) return <LockedPanel module="AUDIT" error={entries.error} />;
-  return (
-    <div className="table-card soft-card">
-      <div className="table-caption"><span>{t('org.nav.audit')}</span><span>{session.org.name}</span></div>
-      <table>
-        <thead><tr><th>{t('org.audit.when')}</th><th>{t('org.audit.actor')}</th><th>{t('org.audit.action')}</th><th>{t('org.audit.detail')}</th></tr></thead>
-        <tbody>
-          {(entries.data ?? []).map(a => <tr key={a.id}><td className="table-time">{formatDate(a.at, 'short')} {formatTime(a.at)}</td><td>{a.actor}</td><td>{t(`audit.${a.code}` as TKey)}</td><td>{a.detail}</td></tr>)}
-        </tbody>
-      </table>
-    </div>
   );
 }

@@ -19,7 +19,7 @@ import { FakeCheckout } from './billing/FakeCheckout';
  *   /t/:id            ticket           /rdv/:token          manage an appointment
  *   /platform/:page   platform console (SUPER_ADMIN, SUPPORT)
  */
-const PROTOTYPE_PAGES = /^\/(q|t|rdv|platform)(\/|$)/;
+const PROTOTYPE_PAGES = /^\/(q|t|rdv)(\/|$)/;
 
 function PrototypePanel() {
   const [location] = useLocation();
@@ -45,7 +45,7 @@ export default function App() {
       <Route path="/platform/:page">{params => <PlatformConsole page={params.page} />}</Route>
       <Route><Landing /></Route>
     </Switch>
-    {/* PROTOTYPE only, on the pages that still use the prototype store (customer pages, platform console) */}
+    {/* PROTOTYPE only, on the pages that still use the prototype store (the customer pages) */}
     <PrototypePanel />
     </>
   );

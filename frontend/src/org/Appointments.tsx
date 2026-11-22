@@ -26,7 +26,7 @@ export function AppointmentsPage() {
     setError(null);
     (kind === 'complete' ? api.completeAppointment(a.id) : api.noShowAppointment(a.id)).then(() => setSelected(null)).catch(setError);
   };
-  const exportCsv = () => { setError(null); api.exportAppointments(siteId, exportUnlocked).then(csv => downloadText(`appointments-${site!.shortName}.csv`, csv)).catch(setError); };
+  const exportCsv = () => { setError(null); api.exportAppointments(siteId).then(csv => downloadText(`appointments-${site!.shortName}.csv`, csv)).catch(setError); };
 
   return (
     <>
@@ -34,7 +34,8 @@ export function AppointmentsPage() {
       <PageTools>
         {FILTERS.map(f => <button key={f} onClick={() => setFilter(f)} className={filter === f ? 'selected' : ''}>{t(f === 'ALL' ? 'org.appointments.all' : `appointment.status.${f}` as TKey)}</button>)}
         <div className="filter-date"><CalendarDays size={15} /> {t('org.appointments.count', { n: rows.length })}</div>
-        {canExport && <span className="tool-group"><button className="outline-action" onClick={exportCsv}><Download size={15} /> {t('org.appointments.export')}</button>{!exportUnlocked && <LockedBadge plan={lowestPlanWith('EXPORT', plans)} />}</span>}
+        {/* stays clickable on a plan without EXPORT: the server refuses it (403 MODULE_LOCKED) and says so */}
+        {canExport && <span className="tool-group"><button className="outline-action" onClick={exportCsv} data-testid="export-appointments"><Download size={15} /> {t('org.appointments.export')}</button>{!exportUnlocked && <LockedBadge plan={lowestPlanWith('EXPORT', plans)} />}</span>}
       </PageTools>
       <div className="table-card soft-card">
         <div className="table-caption"><span>{t('org.nav.appointments')}</span><span>{site!.name}</span></div>
@@ -55,8 +56,8 @@ export function AppointmentsPage() {
       <section className="settings-card soft-card reminder-card">
         <div className="setting-row">
           <span><b>{t('org.appointments.remindersTitle')}</b><small>{t('org.appointments.remindersText')}</small></span>
-          {/* reminders are not offered by the backend yet (step 2B) */}
-          {hasModule(session, 'REMINDERS') ? <Pill tone="gray">{t('notConnected.tag')}</Pill> : <LockedBadge plan={lowestPlanWith('REMINDERS', plans)} />}
+          {/* sent by appointment-service every hour, for the next 24 hours, once (plan module REMINDERS) */}
+          {hasModule(session, 'REMINDERS') ? <Pill>{t('org.appointments.remindersOn')}</Pill> : <LockedBadge plan={lowestPlanWith('REMINDERS', plans)} />}
         </div>
         <div className="setting-row"><span><b>{t('module.SMS')}</b><small>{t('org.appointments.smsText')}</small></span><LockedBadge plan={null} /></div>
       </section>

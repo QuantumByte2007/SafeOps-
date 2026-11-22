@@ -7,6 +7,10 @@
 #      from inside the backend network (the gateway is bypassed)
 #   3. a signup through the gateway: organization PENDING_PAYMENT, simulated e-mail, verification
 #      link, simulated payment -> ACTIVE; exactly one account appears in Keycloak
+#   4. re-running the Keycloak bootstrap changes nothing
+#   5. plans, modules, roles, support access: the limits and modules are in the plan table, the
+#      last-ORG_ADMIN trigger and the support grants' row-level security exist, and every new
+#      endpoint (audit, exports, statistics, transfer, support access) refuses a caller without a token
 #
 # Exit code 0 only if every check passed. Prints no secret.
 set -uo pipefail
@@ -110,6 +114,28 @@ check "the platform's client secret is unchanged (compared by hash, never printe
 # platform-service still talks to Keycloak's admin API: a new signup creates its account
 again="$(curl -s -X POST "$GATEWAY/api/platform/signup" -H 'Content-Type: application/json'   -d "{\"organizationName\":\"Smoke twice\",\"type\":\"agency\",\"plan\":\"ESSENTIEL\",\"adminName\":\"Smoke Two\",\"email\":\"twice-$(date +%s)@example.test\",\"password\":\"Smoke-test-$(date +%s)-pass\"}")"
 check "platform-service still creates Keycloak accounts after the reruns" PENDING_PAYMENT "$(json "$again" status)"
+
+# ---------------------------------------------------------------- 5. plans, modules, roles, support access (2C)
+echo "5. plans, modules, roles and support access"
+PDB="$(value PLATFORM_DB_NAME platform)"
+check "limits live in the plan table: Essentiel 1 site / 3 staff" "1|3" "$(super "$PDB" "SELECT max_sites || '|' || max_staff FROM plan WHERE code = 'ESSENTIEL'")"
+check "Pro 3 sites / 10 staff" "3|10" "$(super "$PDB" "SELECT max_sites || '|' || max_staff FROM plan WHERE code = 'PRO'")"
+check "Multi-sites unlimited" "t" "$(super "$PDB" "SELECT max_sites IS NULL AND max_staff IS NULL FROM plan WHERE code = 'MULTI_SITES'")"
+check "Essentiel has no optional module" "0" "$(super "$PDB" "SELECT cardinality(modules) FROM plan WHERE code = 'ESSENTIEL'")"
+check "FULL_STATS on Pro and Multi-sites, AUDIT on Multi-sites only" "MULTI_SITES,PRO|MULTI_SITES" \
+  "$(super "$PDB" "SELECT string_agg(code, ',' ORDER BY code) FILTER (WHERE 'FULL_STATS' = ANY (modules)) || '|' || string_agg(code, ',' ORDER BY code) FILTER (WHERE 'AUDIT' = ANY (modules)) FROM plan")"
+check "the database keeps one active ORG_ADMIN per organization (trigger)" 1 "$(super "$PDB" "SELECT count(*) FROM pg_trigger WHERE tgname = 'membership_keeps_an_admin'")"
+check "support grants are guarded by forced row-level security" "t" "$(super "$PDB" "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE relname = 'support_grant'")"
+check "no support grant exists by default" 0 "$(super "$PDB" 'SELECT count(*) FROM support_grant')"
+for path in /api/platform/audit /api/platform/admin/audit /api/platform/admin/payments-to-review /api/platform/support-access \
+            /api/platform/export/full "/api/stats?siteId=s1" "/api/stats/full?siteId=s1&from=2026-01-01&to=2026-01-02" /api/export/full \
+            "/api/tickets/export?siteId=s1&from=2026-01-01&to=2026-01-02" "/api/appointments/export?siteId=s1" /api/appointments/export/full; do
+  check "no token, forged headers: $path" 401 "$(http_code "${FORGED[@]}" "$GATEWAY$path")"
+done
+check "ticket transfer, no token" 401 "$(http_code -X POST "${FORGED[@]}" -H 'Content-Type: application/json' -d '{"toQueueId":1}' "$GATEWAY/api/tickets/00000000-0000-0000-0000-000000000001/transfer")"
+# the provider's context is resolved by the platform only for the gateway (a signed service call)
+status="$($DC exec -T api-gateway sh -c "wget -S -q -O /dev/null 'http://platform-service:8085/internal/context?subject=x&organization=00000000-0000-0000-0000-000000000001' 2>&1" | grep -oE 'HTTP/[0-9.]+ [0-9]+' | tail -n1 | awk '{print $2}')"
+check "the internal context (support access) refuses an unsigned caller" 401 "${status:-none}"
 
 echo
 echo "$passed passed, $failed failed"
