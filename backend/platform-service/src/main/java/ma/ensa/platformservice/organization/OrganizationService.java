@@ -88,7 +88,7 @@ public class OrganizationService {
         PlanView plan = currentPlan(caller);
         long used = jdbc.sql("SELECT count(*) FROM site WHERE NOT read_only").query(Long.class).single();
         if (plan.maxSites() != null && used >= plan.maxSites()) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "PLAN_LIMIT");
+            throw new ApiException(HttpStatus.CONFLICT, "PLAN_LIMIT");
         }
         boolean branded = plan.modules().contains("BRANDING");
         UUID id = UUID.randomUUID();
@@ -139,6 +139,12 @@ public class OrganizationService {
 
     // ---------------------------------------------------------------- staff
 
+    /**
+     * Staff counted against the plan limit: active, not read-only, and NOT ORG_ADMIN (the
+     * organization's administrators never count). The limits themselves live in the plan table.
+     */
+    public static final String STAFF_COUNTED = "SELECT count(*) FROM membership WHERE active AND NOT read_only AND role <> 'ORG_ADMIN'";
+
     static final String STAFF_SQL = """
             SELECT m.id, m.display_name, m.email, m.role, m.active, m.read_only, m.user_subject,
                    coalesce(array_agg(ms.site_id::text ORDER BY ms.site_id) FILTER (WHERE ms.site_id IS NOT NULL), '{}') AS site_ids
@@ -164,9 +170,9 @@ public class OrganizationService {
         if (MANAGER.equals(input.role()) && !plan.modules().contains("MANAGER_ROLE")) {
             throw new ApiException(HttpStatus.FORBIDDEN, "MODULE_LOCKED");
         }
-        long active = jdbc.sql("SELECT count(*) FROM membership WHERE active AND NOT read_only").query(Long.class).single();
-        if (plan.maxStaff() != null && active >= plan.maxStaff()) {
-            throw new ApiException(HttpStatus.FORBIDDEN, "PLAN_LIMIT");
+        long active = jdbc.sql(STAFF_COUNTED).query(Long.class).single();
+        if (!ORG_ADMIN.equals(input.role()) && plan.maxStaff() != null && active >= plan.maxStaff()) {
+            throw new ApiException(HttpStatus.CONFLICT, "PLAN_LIMIT");
         }
         String email = input.email().trim().toLowerCase(Locale.ROOT);
         List<UUID> sites = ORG_ADMIN.equals(input.role())
@@ -224,11 +230,11 @@ public class OrganizationService {
                 throw new ApiException(HttpStatus.CONFLICT, "LAST_ADMIN");
             }
         }
-        if (active && !target.active()) {
+        if (active && !target.active() && !ORG_ADMIN.equals(target.role())) {
             Integer max = currentPlan(caller).maxStaff();
-            long used = jdbc.sql("SELECT count(*) FROM membership WHERE active AND NOT read_only").query(Long.class).single();
+            long used = jdbc.sql(STAFF_COUNTED).query(Long.class).single();
             if (max != null && used >= max) {
-                throw new ApiException(HttpStatus.FORBIDDEN, "PLAN_LIMIT");
+                throw new ApiException(HttpStatus.CONFLICT, "PLAN_LIMIT");
             }
         }
         jdbc.sql("UPDATE membership SET active = ? WHERE id = ?").params(active, id).update();

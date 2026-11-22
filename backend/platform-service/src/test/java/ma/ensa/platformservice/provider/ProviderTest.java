@@ -94,7 +94,7 @@ class ProviderTest extends PlatformIntegrationTest {
         List<Object> mine = JsonPath.read(json, "$[?(@.id == '" + org.id + "')]");
         assertThat(mine).hasSize(1);
         assertThat(JsonPath.<Object>read(json, "$[?(@.id == '" + org.id + "')].usage.sites").toString()).isEqualTo("[2]");
-        assertThat(JsonPath.<Object>read(json, "$[?(@.id == '" + org.id + "')].usage.activeStaff").toString()).isEqualTo("[4]");
+        assertThat(JsonPath.<Object>read(json, "$[?(@.id == '" + org.id + "')].usage.activeStaff").toString()).as("staff counted like the plan limit: the 2 ORG_ADMINs are not").isEqualTo("[2]");
         assertThat(JsonPath.<Object>read(json, "$[?(@.id == '" + org.id + "')].status").toString()).contains("ACTIVE");
         // never a person: no staff e-mail, name or account id; no site name or address
         assertThat(json).doesNotContain("@org.test").doesNotContain("member ").doesNotContain("subject-")

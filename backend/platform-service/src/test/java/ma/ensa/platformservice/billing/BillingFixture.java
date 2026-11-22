@@ -57,6 +57,34 @@ public final class BillingFixture {
                 .formatted(id, org, name, day);
     }
 
+    /** More agents (counted staff), assigned to the centre, created after the others. */
+    public UUID[] addAgents(int n) throws Exception {
+        UUID[] ids = new UUID[n];
+        try (Connection c = PostgresSupport.superuser(); Statement s = c.createStatement()) {
+            for (int i = 0; i < n; i++) {
+                ids[i] = UUID.randomUUID();
+                s.execute(("INSERT INTO membership (id, organization_id, user_subject, email, display_name, role, email_verified, created_at)"
+                        + " VALUES ('%s', '%s', 'subject-%s', '%s@org.test', 'member %s', 'AGENT', true, TIMESTAMPTZ '2026-10-1%d 09:00:00+00')")
+                        .formatted(ids[i], id, ids[i], ids[i], ids[i], 5 + i));
+                s.execute("INSERT INTO membership_site (membership_id, site_id, organization_id) VALUES ('%s', '%s', '%s')".formatted(ids[i], siteCenter, id));
+            }
+        }
+        return ids;
+    }
+
+    /** An organization with its ORG_ADMIN only (no site, no staff). */
+    public static BillingFixture bare(String plan) throws Exception {
+        BillingFixture f = new BillingFixture();
+        try (Connection c = PostgresSupport.superuser(); Statement s = c.createStatement()) {
+            s.execute(("INSERT INTO organization (id, name, type, plan_code, status, due_date, created_at)"
+                    + " VALUES ('%s', 'Org %s', 'clinic', '%s', 'ACTIVE', DATE '2026-12-01', now())").formatted(f.id, f.id, plan));
+            s.execute("INSERT INTO subscription (organization_id, provider, created_at) VALUES ('%s', 'FAKE', now())".formatted(f.id));
+            s.execute(("INSERT INTO membership (id, organization_id, user_subject, email, display_name, role, email_verified, created_at)"
+                    + " VALUES ('%s', '%s', 'subject-%s', '%s@org.test', 'member %s', 'ORG_ADMIN', true, now())").formatted(f.you, f.id, f.you, f.you, f.you));
+        }
+        return f;
+    }
+
     /** An OPEN invoice, as the platform would have issued it. */
     public UUID openInvoice(String kind, String periodStart, String periodEnd, String due) throws Exception {
         UUID invoice = UUID.randomUUID();

@@ -88,23 +88,27 @@ class PlanChangesTest extends PlatformIntegrationTest {
     @Test
     void overTheNewLimitsKeepsADefaultSelectionMakesTheRestReadOnlyAndDeletesNothing() throws Exception {
         BillingFixture org = example();
+        UUID[] extra = org.addAgents(2); // 4 staff counted (manager, agent, 2 more) + 2 ORG_ADMINs not counted
         plans.change(org.id, "ESSENTIEL", "admin");
         runJob(org, "2026-12-01");
         assertThat(org.count("SELECT count(*) FROM site WHERE organization_id = :org")).isEqualTo(2);        // nothing deleted
         assertThat(readOnlySites(org)).containsExactly(org.siteMaarif);                                     // Essentiel: 1 site, the oldest stays
-        assertThat(org.count("SELECT count(*) FROM membership WHERE organization_id = :org")).isEqualTo(4);  // nothing deleted
-        assertThat(activeStaff(org)).isEqualTo(3);                                                           // Essentiel: 3 staff
+        assertThat(org.count("SELECT count(*) FROM membership WHERE organization_id = :org")).isEqualTo(6);  // nothing deleted
+        assertThat(activeStaff(org)).isEqualTo(5);                                                           // 2 admins + Essentiel's 3 staff
+        assertThat(org.value("SELECT read_only FROM membership WHERE id = '" + extra[1] + "'")).as("the newest staff").isEqualTo(true);
         assertThat(org.value("SELECT read_only FROM membership WHERE id = '" + org.you + "'")).isEqualTo(false);
-        assertThat(org.value("SELECT read_only FROM membership WHERE id = '" + org.admin + "'")).as("admins first").isEqualTo(false);
+        assertThat(org.value("SELECT read_only FROM membership WHERE id = '" + org.admin + "'")).as("admins are not counted").isEqualTo(false);
     }
 
     @Test
     void letsTheAdminChooseWithinTheLimitsAndKeepsTheAdminActive() throws Exception {
         BillingFixture org = example();
+        UUID[] extra = org.addAgents(2);
         plans.change(org.id, "ESSENTIEL", "admin");
         runJob(org, "2026-12-01");
         assertThat(code(() -> plans.confirm(org.id, org.youSubject, List.of(org.siteCenter, org.siteMaarif), List.of(org.you), "admin"))).isEqualTo("PLAN_LIMIT");
-        assertThat(code(() -> plans.confirm(org.id, org.youSubject, List.of(org.siteMaarif), List.of(org.you, org.admin, org.manager, org.agent), "admin"))).isEqualTo("PLAN_LIMIT");
+        // 4 counted staff for 3 places (the 2 admins do not count)
+        assertThat(code(() -> plans.confirm(org.id, org.youSubject, List.of(org.siteMaarif), List.of(org.you, org.admin, org.manager, org.agent, extra[0], extra[1]), "admin"))).isEqualTo("PLAN_LIMIT");
         assertThat(code(() -> plans.confirm(org.id, org.youSubject, List.of(org.siteMaarif), List.of(org.admin), "admin"))).as("you must stay active").isEqualTo("INVALID");
 
         PlanChanges.Choice choice = plans.confirm(org.id, org.youSubject, List.of(org.siteMaarif), List.of(org.you, org.manager, org.agent), "admin");

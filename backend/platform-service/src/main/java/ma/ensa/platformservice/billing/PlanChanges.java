@@ -114,13 +114,15 @@ public class PlanChanges {
                     .params(plan.code(), organizationId).update();
             platform.audit(organizationId, actor, "PLAN_DOWNGRADE_APPLIED", org.plan() + " -> " + plan.code());
             List<UUID> sites = activeSites(organizationId);
-            List<UUID> staff = activeStaffAdminsFirst(organizationId);
+            List<UUID> admins = activeAdmins(organizationId);
+            List<UUID> staff = activeCountedStaff(organizationId);
             boolean overSites = plan.maxSites() != null && sites.size() > plan.maxSites();
             boolean overStaff = plan.maxStaff() != null && staff.size() > plan.maxStaff();
             if (overSites || overStaff) {
-                // default until the admin chooses: the oldest sites; the admins, then the others, oldest first
+                // default until the admin chooses: the oldest sites; every ORG_ADMIN (they are not counted), then the oldest staff
                 List<UUID> keepSites = sites.subList(0, plan.maxSites() == null ? sites.size() : Math.min(plan.maxSites(), sites.size()));
-                List<UUID> keepStaff = staff.subList(0, plan.maxStaff() == null ? staff.size() : Math.min(plan.maxStaff(), staff.size()));
+                List<UUID> keepStaff = new ArrayList<>(admins);
+                keepStaff.addAll(staff.subList(0, plan.maxStaff() == null ? staff.size() : Math.min(plan.maxStaff(), staff.size())));
                 select(organizationId, keepSites, keepStaff);
                 jdbc.sql("UPDATE organization SET selection_required = true WHERE id = ?").param(organizationId).update();
                 platform.audit(organizationId, actor, "SELECTION_REQUIRED",
@@ -152,6 +154,8 @@ public class PlanChanges {
             Plan plan = plan(org.plan());
             Set<UUID> sites = Set.copyOf(jdbc.sql("SELECT id FROM site WHERE organization_id = ?").param(organizationId).query(UUID.class).list());
             Set<UUID> members = Set.copyOf(jdbc.sql("SELECT id FROM membership WHERE organization_id = ? AND active").param(organizationId).query(UUID.class).list());
+            Set<UUID> counted = Set.copyOf(jdbc.sql("SELECT id FROM membership WHERE organization_id = ? AND active AND role <> 'ORG_ADMIN'")
+                    .param(organizationId).query(UUID.class).list());
             UUID you = jdbc.sql("SELECT id FROM membership WHERE organization_id = ? AND user_subject = ?").params(organizationId, callerSubject)
                     .query(UUID.class).optional().orElse(null);
             List<UUID> validSites = siteIds.stream().distinct().filter(sites::contains).toList();
@@ -159,8 +163,9 @@ public class PlanChanges {
             if (validSites.isEmpty() || you == null || !validStaff.contains(you)) {
                 throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID");
             }
-            if ((plan.maxSites() != null && validSites.size() > plan.maxSites()) || (plan.maxStaff() != null && validStaff.size() > plan.maxStaff())) {
-                throw new ApiException(HttpStatus.FORBIDDEN, "PLAN_LIMIT");
+            long countedStaff = validStaff.stream().filter(counted::contains).count();
+            if ((plan.maxSites() != null && validSites.size() > plan.maxSites()) || (plan.maxStaff() != null && countedStaff > plan.maxStaff())) {
+                throw new ApiException(HttpStatus.CONFLICT, "PLAN_LIMIT");
             }
             select(organizationId, validSites, validStaff);
             jdbc.sql("UPDATE organization SET selection_required = false WHERE id = ?").param(organizationId).update();
@@ -211,9 +216,11 @@ public class PlanChanges {
                 activeSites++;
             }
         }
+        // read-only admins come back first and are not counted; then staff, within the limit
+        jdbc.sql("UPDATE membership SET read_only = false WHERE organization_id = ? AND active AND read_only AND role = 'ORG_ADMIN'").param(organizationId).update();
         List<UUID> readOnlyStaff = jdbc.sql("SELECT id FROM membership WHERE organization_id = ? AND active AND read_only ORDER BY created_at")
                 .param(organizationId).query(UUID.class).list();
-        int activeStaff = activeStaffAdminsFirst(organizationId).size();
+        int activeStaff = activeCountedStaff(organizationId).size();
         for (UUID member : readOnlyStaff) {
             if (plan.maxStaff() == null || activeStaff < plan.maxStaff()) {
                 jdbc.sql("UPDATE membership SET read_only = false WHERE id = ?").param(member).update();
@@ -227,10 +234,14 @@ public class PlanChanges {
         return jdbc.sql("SELECT id FROM site WHERE organization_id = ? AND NOT read_only ORDER BY created_at, name").param(organizationId).query(UUID.class).list();
     }
 
-    private List<UUID> activeStaffAdminsFirst(UUID organizationId) {
-        return new ArrayList<>(jdbc.sql("""
-                        SELECT id FROM membership WHERE organization_id = ? AND active AND NOT read_only
-                        ORDER BY (role = 'ORG_ADMIN') DESC, created_at""")
+    private List<UUID> activeAdmins(UUID organizationId) {
+        return jdbc.sql("SELECT id FROM membership WHERE organization_id = ? AND active AND NOT read_only AND role = 'ORG_ADMIN' ORDER BY created_at")
+                .param(organizationId).query(UUID.class).list();
+    }
+
+    /** Staff counted against the plan: never the ORG_ADMINs. */
+    private List<UUID> activeCountedStaff(UUID organizationId) {
+        return new ArrayList<>(jdbc.sql("SELECT id FROM membership WHERE organization_id = ? AND active AND NOT read_only AND role <> 'ORG_ADMIN' ORDER BY created_at")
                 .param(organizationId).query(UUID.class).list());
     }
 

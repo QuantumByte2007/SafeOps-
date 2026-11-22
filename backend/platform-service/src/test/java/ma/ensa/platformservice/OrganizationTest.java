@@ -135,22 +135,22 @@ class OrganizationTest extends PlatformIntegrationTest {
         String siteId = JsonPath.read(first, "$.id");
         // ESSENTIEL: 1 site, no MANAGER role, no branding
         mvc.perform(post("/api/platform/sites").contentType(MediaType.APPLICATION_JSON).content(site("Second")).with(as(admin)))
-                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("PLAN_LIMIT"));
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PLAN_LIMIT"));
         mvc.perform(post("/api/platform/staff").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"name\":\"M\",\"email\":\"m@example.com\",\"role\":\"MANAGER\",\"siteIds\":[\"" + siteId + "\"]}").with(as(admin)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MODULE_LOCKED"));
         mvc.perform(put("/api/platform/sites/" + siteId).contentType(MediaType.APPLICATION_JSON)
                         .content(site("Seul site").replace("}", ",\"color\":\"#ff0000\"}")).with(as(admin)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("MODULE_LOCKED"));
-        // 3 staff at most: the admin + 2
-        for (int i = 0; i < 2; i++) {
+        // 3 staff at most, the ORG_ADMIN not counted
+        for (int i = 0; i < 3; i++) {
             mvc.perform(post("/api/platform/staff").contentType(MediaType.APPLICATION_JSON)
                             .content("{\"name\":\"A" + i + "\",\"email\":\"a" + i + "@essentiel.test\",\"role\":\"AGENT\",\"siteIds\":[\"" + siteId + "\"]}").with(as(admin)))
                     .andExpect(status().isCreated());
         }
         mvc.perform(post("/api/platform/staff").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"name\":\"A3\",\"email\":\"a3@essentiel.test\",\"role\":\"AGENT\",\"siteIds\":[\"" + siteId + "\"]}").with(as(admin)))
-                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("PLAN_LIMIT"));
+                        .content("{\"name\":\"A4\",\"email\":\"a4@essentiel.test\",\"role\":\"AGENT\",\"siteIds\":[\"" + siteId + "\"]}").with(as(admin)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PLAN_LIMIT"));
     }
 
     @Test

@@ -61,7 +61,7 @@ public class ProviderService {
                         SELECT o.id, o.name, o.type, o.plan_code, o.pending_plan_code, o.status, o.suspension_reason, o.due_date,
                                s.grace_until, coalesce(s.cancel_at_period_end, false) AS cancel_at_period_end, o.created_at,
                                (SELECT count(*) FROM site x WHERE x.organization_id = o.id AND NOT x.read_only) AS sites,
-                               (SELECT count(*) FROM membership m WHERE m.organization_id = o.id AND m.active AND NOT m.read_only) AS staff
+                               (SELECT count(*) FROM membership m WHERE m.organization_id = o.id AND m.active AND NOT m.read_only AND m.role <> 'ORG_ADMIN') AS staff
                         FROM organization o LEFT JOIN subscription s ON s.organization_id = o.id
                         WHERE s.purged_at IS NULL
                         ORDER BY o.created_at DESC""")
