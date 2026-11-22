@@ -16,6 +16,11 @@ public interface CallerContextResolver {
      */
     TenantContext resolve(AuthenticatedUser user, String requestedOrganization);
 
+    /** With the request (method, path): the platform writes a support use to the organization's audit log. */
+    default TenantContext resolve(AuthenticatedUser user, String requestedOrganization, String method, String path) {
+        return resolve(user, requestedOrganization);
+    }
+
     class PlatformUnavailableException extends RuntimeException {
         public PlatformUnavailableException(String message, Throwable cause) {
             super(message, cause);

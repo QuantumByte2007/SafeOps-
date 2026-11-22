@@ -87,6 +87,11 @@ public record TenantContext(String subject, String email, String organizationId,
     /** Authorization by role. Isolation (which rows) is NOT done here: the database does it. */
     public TenantContext requireRole(String... allowed) {
         requireOrganization();
+        // the provider's support, inside an organization that granted access: reads what the
+        // organization's staff read; the shared filter refuses every write of a SUPPORT caller
+        if (SUPPORT.equals(role)) {
+            return this;
+        }
         if (Arrays.stream(allowed).noneMatch(role::equals)) {
             throw new TenantAccessException(403, "FORBIDDEN");
         }

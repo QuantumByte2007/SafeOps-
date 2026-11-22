@@ -118,6 +118,9 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
                     .contentType(MediaType.APPLICATION_JSON).content("{\"role\":\"AGENT\",\"siteIds\":[\"" + t.site() + "\"]}")),
             entry("DELETE /api/platform/staff/{id}", t -> delete("/api/platform/staff/" + t.member())),
             entry("GET /api/platform/export/full", t -> get("/api/platform/export/full")),
+            entry("GET /api/platform/support-access", t -> get("/api/platform/support-access")),
+            entry("POST /api/platform/support-access", t -> post("/api/platform/support-access").contentType(MediaType.APPLICATION_JSON).content("{\"hours\":2}")),
+            entry("POST /api/platform/support-access/{id}/revoke", t -> post("/api/platform/support-access/" + t.site() + "/revoke")),
             // billing: always the CALLER's organization (no id in the path); ids of another organization in a body are ignored
             entry("GET /api/platform/billing", t -> get("/api/platform/billing")),
             entry("POST /api/platform/billing/checkout", t -> post("/api/platform/billing/checkout")),
@@ -131,7 +134,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
                     .contentType(MediaType.APPLICATION_JSON).content("{\"siteIds\":[\"" + t.site() + "\"],\"staffIds\":[\"" + t.member() + "\"]}")));
 
     /** Billing endpoints that reach the caller's own organization whatever the target: a success is about the caller only. */
-    static final Set<String> CALLERS_OWN = Set.of("GET /api/platform/export/full", "GET /api/platform/billing", "POST /api/platform/billing/checkout", "GET /api/platform/billing/plan-change",
+    static final Set<String> CALLERS_OWN = Set.of("GET /api/platform/support-access", "POST /api/platform/support-access", "GET /api/platform/export/full", "GET /api/platform/billing", "POST /api/platform/billing/checkout", "GET /api/platform/billing/plan-change",
             "POST /api/platform/billing/plan-change", "POST /api/platform/billing/cancellation", "GET /api/platform/billing/downgrade-choice");
 
     static final Map<String, Function<Org, MockHttpServletRequestBuilder>> SIGNUP_CASES = Map.of(
@@ -208,6 +211,9 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
             if (endpoint.equals("POST /api/platform/billing/checkout")) {
                 // reached A's billing and refused by the rule: A owes nothing
                 assertThat(body).as(endpoint).contains("NOTHING_TO_PAY");
+            } else if (endpoint.equals("POST /api/platform/support-access/{id}/revoke")) {
+                // reached A's grants: there is no grant with that id
+                assertThat(result.getResponse().getStatus()).as(endpoint).isEqualTo(404);
             } else if (endpoint.equals("POST /api/platform/billing/downgrade-choice")) {
                 // reached A's choice and refused by the rule: the admin must stay active
                 assertThat(body).as(endpoint).contains("INVALID");
@@ -393,7 +399,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
                 if (old == null) {
                     continue;
                 }
-                for (String table : List.of("payment_invoice", "payment", "invoice", "subscription", "status_history", "notification_log", "audit_log", "email_outbox", "signup_session", "email_verification", "membership_site", "membership", "site")) {
+                for (String table : List.of("support_grant", "payment_invoice", "payment", "invoice", "subscription", "status_history", "notification_log", "audit_log", "email_outbox", "signup_session", "email_verification", "membership_site", "membership", "site")) {
                     s.execute("DELETE FROM " + table + " WHERE organization_id = '" + old.id() + "'");
                 }
                 s.execute("DELETE FROM organization WHERE id = '" + old.id() + "'");

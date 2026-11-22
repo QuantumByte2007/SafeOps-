@@ -92,7 +92,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         TenantContext context;
         try {
             // organization, status, role and sites come from the platform database, on every request
-            context = contexts.resolve(user, request.getHeader(ORGANIZATION_CHOICE));
+            context = contexts.resolve(user, request.getHeader(ORGANIZATION_CHOICE), request.getMethod(),
+                    request.getRequestURI() + (request.getQueryString() == null ? "" : "?" + request.getQueryString()));
         } catch (CallerContextResolver.PlatformUnavailableException e) {
             log.warn("caller context unavailable: {}", e.getMessage());
             refuse(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "PLATFORM_UNAVAILABLE");

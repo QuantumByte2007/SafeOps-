@@ -36,9 +36,16 @@ public class PlatformCallerContextResolver implements CallerContextResolver {
 
     @Override
     public TenantContext resolve(AuthenticatedUser user, String requestedOrganization) {
+        return resolve(user, requestedOrganization, null, null);
+    }
+
+    @Override
+    public TenantContext resolve(AuthenticatedUser user, String requestedOrganization, String method, String path) {
         String uri = UriComponentsBuilder.fromUriString(platformUrl + PATH)
                 .queryParam("subject", user.subject())
                 .queryParamIfPresent("organization", java.util.Optional.ofNullable(requestedOrganization).filter(s -> !s.isBlank()))
+                .queryParamIfPresent("method", java.util.Optional.ofNullable(method))
+                .queryParamIfPresent("path", java.util.Optional.ofNullable(path))
                 .build().encode().toUriString();
         try {
             Answer answer = http().get().uri(uri)

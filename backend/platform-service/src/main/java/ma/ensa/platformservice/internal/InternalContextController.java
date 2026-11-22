@@ -25,10 +25,15 @@ public class InternalContextController {
 
     private final JdbcClient jdbc;
     private final TenantDatabase tenants;
+    private final ma.ensa.platformservice.support.SupportAccess support;
+    private final ma.ensa.platformservice.billing.Platform platform;
 
-    public InternalContextController(JdbcClient jdbc, TenantDatabase tenants) {
+    public InternalContextController(JdbcClient jdbc, TenantDatabase tenants, ma.ensa.platformservice.support.SupportAccess support,
+                                     ma.ensa.platformservice.billing.Platform platform) {
         this.jdbc = jdbc;
         this.tenants = tenants;
+        this.support = support;
+        this.platform = platform;
     }
 
     /** modules: the optional modules of the organization's plan; the services check them (Module, requireModule). */
@@ -40,15 +45,59 @@ public class InternalContextController {
     record Membership(UUID id, UUID organizationId, String role, boolean readOnly, String status, List<String> modules) {
     }
 
+    /**
+     * The provider's staff: no organization, unless they asked for one (X-Tiko-Organization) and
+     * its ORG_ADMIN granted support access that is still valid. Then: role SUPPORT (read-only
+     * everywhere), every site, the plan's modules - and the use is written to the organization's
+     * audit log, with the request.
+     */
+    private CallerContext supportContext(String subject, String platformRole, String organization, String method, String path) {
+        CallerContext none = new CallerContext("", "", platformRole, List.of(), false, List.of());
+        UUID org;
+        try {
+            org = organization == null || organization.isBlank() ? null : UUID.fromString(organization);
+        } catch (IllegalArgumentException e) {
+            return none;
+        }
+        if (org == null || !support.active(org)) {
+            return none;
+        }
+        return platform.run(() -> {
+            record Org(String status, List<String> modules) {
+            }
+            Org o = jdbc.sql("SELECT o.status, p.modules FROM organization o JOIN plan p ON p.code = o.plan_code WHERE o.id = ?").param(org)
+                    .query((rs, i) -> new Org(rs.getString(1), Arrays.asList((String[]) rs.getArray(2).getArray()))).optional().orElse(null);
+            if (o == null) {
+                return none;
+            }
+            List<String> sites = jdbc.sql("SELECT id::text FROM site WHERE organization_id = ? ORDER BY id").param(org).query(String.class).list();
+            String who = jdbc.sql("SELECT email FROM platform_staff WHERE subject = ?").param(subject).query(String.class).optional().orElse(subject);
+            platform.audit(org, who + " (" + platformRole + ")", "SUPPORT_ACCESS_USED",
+                    (method == null ? "" : method + " ") + pathOnly(path));
+            return new CallerContext(org.toString(), o.status(), TenantContext.SUPPORT, sites, true, o.modules());
+        });
+    }
+
+    /** The path without its query string: a query may carry what a member typed (a search), never written to the log. */
+    static String pathOnly(String path) {
+        if (path == null) {
+            return "";
+        }
+        int q = path.indexOf('?');
+        String p = q < 0 ? path : path.substring(0, q);
+        return p.length() > 400 ? p.substring(0, 400) : p;
+    }
+
     @Module(Module.NONE)
     @GetMapping("/context")
-    public CallerContext context(@RequestParam String subject, @RequestParam(required = false) String organization) {
+    public CallerContext context(@RequestParam String subject, @RequestParam(required = false) String organization,
+                                 @RequestParam(required = false) String method, @RequestParam(required = false) String path) {
         TenantContext asUser = new TenantContext(subject, "", "", "", "", List.of(), false);
         // 0. the provider's own staff (SUPER_ADMIN, SUPPORT): no organization, so no organization data anywhere
         String platformRole = tenants.as(asUser, "", () -> jdbc.sql("SELECT role FROM platform_staff WHERE subject = ?")
                 .param(subject).query(String.class).optional().orElse(null));
         if (platformRole != null) {
-            return new CallerContext("", "", platformRole, List.of(), false, List.of());
+            return supportContext(subject, platformRole, organization, method, path);
         }
 
         // 1. as the user: their own active memberships, in any organization (policy "own memberships")
