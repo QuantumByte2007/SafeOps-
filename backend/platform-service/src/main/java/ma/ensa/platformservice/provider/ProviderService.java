@@ -72,6 +72,36 @@ public class ProviderService {
                 .list());
     }
 
+    /** A provider event ignored as stale (out of order): maybe a real payment, a human must check it. */
+    public record PaymentToReview(String eventId, UUID organizationId, String organizationName, OffsetDateTime eventCreatedAt,
+                                  OffsetDateTime receivedAt, UUID paymentId, Integer amountMinor, String paymentStatus) {
+    }
+
+    @Transactional(readOnly = true)
+    public List<PaymentToReview> paymentsToReview() {
+        TenantContextHolder.require().requirePlatformRole(TenantContext.SUPER_ADMIN, TenantContext.SUPPORT);
+        return platform.run(() -> jdbc.sql("""
+                        SELECT w.event_id, w.organization_id, o.name, w.event_created_at, w.received_at, w.payment_id, p.amount_minor, p.status
+                        FROM webhook_event w LEFT JOIN organization o ON o.id = w.organization_id LEFT JOIN payment p ON p.id = w.payment_id
+                        WHERE w.outcome = 'IGNORED_STALE' AND w.reviewed_at IS NULL ORDER BY w.received_at""")
+                .query((rs, i) -> new PaymentToReview(rs.getString(1), (UUID) rs.getObject(2), rs.getString(3),
+                        rs.getObject(4, OffsetDateTime.class), rs.getObject(5, OffsetDateTime.class), (UUID) rs.getObject(6),
+                        (Integer) rs.getObject(7), rs.getString(8)))
+                .list());
+    }
+
+    /** A SUPER_ADMIN has checked it (with the provider's dashboard) and settled it by hand if needed. */
+    public List<PaymentToReview> resolveReview(String eventId) {
+        TenantContext caller = superAdmin();
+        UUID organizationId = platform.run(() -> jdbc.sql("""
+                        UPDATE webhook_event SET reviewed_at = now(), reviewed_by = ?
+                        WHERE event_id = ? AND outcome = 'IGNORED_STALE' AND reviewed_at IS NULL RETURNING organization_id""")
+                .params(actor(caller), eventId).query(UUID.class).optional()
+                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND")));
+        platform.audit(organizationId, actor(caller), "PAYMENT_REVIEWED", eventId);
+        return paymentsToReview();
+    }
+
     /** A MANUAL suspension. A payment does not lift it; only lift() does. */
     public OrganizationSummary suspend(UUID organizationId) {
         TenantContext caller = superAdmin();

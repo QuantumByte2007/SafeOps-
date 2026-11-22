@@ -136,8 +136,40 @@ class WebhookTest extends PlatformIntegrationTest {
         send(older, sign(older)).andExpect(status().isOk()).andExpect(jsonPath("$.outcome").value("IGNORED_STALE"));
         assertThat(SignupTest.single("SELECT outcome FROM webhook_event WHERE event_id = ?", olderId)).isEqualTo("IGNORED_STALE");
         assertThat(SignupTest.single("SELECT status FROM payment WHERE id = ?", p.paymentId())).isEqualTo("PENDING");
-        assertThat(SignupTest.count("SELECT count(*) FROM audit_log WHERE organization_id = ? AND code = 'PROVIDER_EVENT_IGNORED'", p.organizationId())).isEqualTo(1);
+        assertThat(SignupTest.count("SELECT count(*) FROM audit_log WHERE organization_id = ? AND code = 'PAYMENT_TO_REVIEW'", p.organizationId())).isEqualTo(1);
         assertThat(created).isNotBlank();
+    }
+
+    /** Step 2C.0: a stale event may be a real payment: it becomes a visible item to review, audited. */
+    @Test
+    void aStaleEventBecomesAPaymentToReviewForTheProvider() throws Exception {
+        Pending p = pending("hook.review@example.com");
+        UUID second = UUID.randomUUID();
+        try (Connection c = PostgresSupport.superuser(); Statement s = c.createStatement()) {
+            s.execute("INSERT INTO payment (id, organization_id, provider, provider_ref, status, created_at) VALUES ('" + second + "', '" + p.organizationId() + "', 'FAKE', 'fake_cs_review_" + second + "', 'PENDING', now())");
+        }
+        byte[] newer = paid("evt_review_new_" + UUID.randomUUID(), NOW, new Pending(p.organizationId(), second, "fake_cs_review_" + second));
+        send(newer, sign(newer)).andExpect(jsonPath("$.outcome").value("APPLIED"));
+        String staleId = "evt_review_old_" + UUID.randomUUID();
+        byte[] older = paid(staleId, NOW.minusSeconds(120), p);
+        send(older, sign(older)).andExpect(jsonPath("$.outcome").value("IGNORED_STALE"));
+
+        ma.ensa.tiko.context.ContextSigner signer = new ma.ensa.tiko.context.ContextSigner(KEY, java.time.Clock.systemUTC(), java.time.Duration.ofSeconds(30));
+        ma.ensa.tiko.context.TenantContext boss = new ma.ensa.tiko.context.TenantContext("boss", "boss@provider.test", "", "", "SUPER_ADMIN", java.util.List.of(), false);
+        org.springframework.test.web.servlet.request.RequestPostProcessor asBoss = r -> {
+            signer.sign(boss, r.getMethod(), r.getRequestURI()).forEach(r::addHeader);
+            return r;
+        };
+        String list = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/platform/admin/payments-to-review").with(asBoss))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(list).contains(staleId).contains(p.paymentId().toString()).contains(p.organizationId().toString()).contains("\"paymentStatus\":\"PENDING\"");
+        assertThat(SignupTest.count("SELECT count(*) FROM audit_log WHERE organization_id = ? AND code = 'PAYMENT_TO_REVIEW' AND detail LIKE ?", p.organizationId(), "%" + staleId)).isEqualTo(1);
+
+        String after = mvc.perform(post("/api/platform/admin/payments-to-review/" + staleId + "/resolve").with(asBoss))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(after).doesNotContain(staleId);
+        assertThat(SignupTest.count("SELECT count(*) FROM audit_log WHERE organization_id = ? AND code = 'PAYMENT_REVIEWED'", p.organizationId())).isEqualTo(1);
+        mvc.perform(post("/api/platform/admin/payments-to-review/" + staleId + "/resolve").with(asBoss)).andExpect(status().isNotFound());
     }
 
     @Test

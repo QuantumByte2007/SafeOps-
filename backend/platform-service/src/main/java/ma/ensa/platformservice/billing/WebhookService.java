@@ -86,7 +86,9 @@ public class WebhookService {
         Instant lastApplied = jdbc.sql("SELECT last_event_at FROM subscription WHERE organization_id = ? FOR UPDATE")
                 .param(payment.organizationId()).query(OffsetDateTime.class).optional().map(OffsetDateTime::toInstant).orElse(null);
         if (lastApplied != null && event.createdAt().isBefore(lastApplied)) {
-            platform.audit(payment.organizationId(), "Plateforme", "PROVIDER_EVENT_IGNORED", "STALE " + event.id());
+            // maybe a real payment that arrived late: a human must check it (provider API: payments to review)
+            jdbc.sql("UPDATE webhook_event SET payment_id = ? WHERE event_id = ?").params(payment.id(), event.id()).update();
+            platform.audit(payment.organizationId(), "Plateforme", "PAYMENT_TO_REVIEW", "STALE " + event.id());
             return record(event, payment.organizationId(), Outcome.IGNORED_STALE);
         }
         if ("SUCCEEDED".equals(payment.status())) {

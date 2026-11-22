@@ -33,6 +33,16 @@ public class ProviderController {
         return provider.organizations();
     }
 
+    @GetMapping("/payments-to-review")
+    public List<ProviderService.PaymentToReview> paymentsToReview() {
+        return provider.paymentsToReview();
+    }
+
+    @PostMapping("/payments-to-review/{eventId}/resolve")
+    public List<ProviderService.PaymentToReview> resolve(@PathVariable String eventId) {
+        return provider.resolveReview(eventId);
+    }
+
     @PostMapping("/organizations/{id}/suspend")
     public OrganizationSummary suspend(@PathVariable UUID id) {
         return provider.suspend(id);

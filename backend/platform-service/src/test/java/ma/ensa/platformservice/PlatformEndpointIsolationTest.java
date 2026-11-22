@@ -60,12 +60,14 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
     static final Set<String> SERVICE = Set.of("GET /internal/context", "GET /internal/organizations/{organizationId}/standing");
 
     /** The provider's API: SUPER_ADMIN / SUPPORT only, never a member of an organization (ProviderTest covers it in depth). */
-    static final Map<String, Function<Org, MockHttpServletRequestBuilder>> PROVIDER_CASES = Map.of(
-            "GET /api/platform/admin/organizations", o -> get("/api/platform/admin/organizations"),
-            "POST /api/platform/admin/organizations/{id}/suspend", o -> post("/api/platform/admin/organizations/" + o.id() + "/suspend"),
-            "POST /api/platform/admin/organizations/{id}/lift", o -> post("/api/platform/admin/organizations/" + o.id() + "/lift"),
-            "POST /api/platform/admin/organizations/{id}/extend-grace", o -> post("/api/platform/admin/organizations/" + o.id() + "/extend-grace")
-                    .contentType(MediaType.APPLICATION_JSON).content("{\"until\":\"2026-11-25\"}"));
+    static final Map<String, Function<Org, MockHttpServletRequestBuilder>> PROVIDER_CASES = Map.ofEntries(
+            entry("GET /api/platform/admin/organizations", o -> get("/api/platform/admin/organizations")),
+            entry("POST /api/platform/admin/organizations/{id}/suspend", o -> post("/api/platform/admin/organizations/" + o.id() + "/suspend")),
+            entry("POST /api/platform/admin/organizations/{id}/lift", o -> post("/api/platform/admin/organizations/" + o.id() + "/lift")),
+            entry("GET /api/platform/admin/payments-to-review", o -> get("/api/platform/admin/payments-to-review")),
+            entry("POST /api/platform/admin/payments-to-review/{eventId}/resolve", o -> post("/api/platform/admin/payments-to-review/evt_x/resolve")),
+            entry("POST /api/platform/admin/organizations/{id}/extend-grace", o -> post("/api/platform/admin/organizations/" + o.id() + "/extend-grace")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"until\":\"2026-11-25\"}")));
 
     /** One organization: two sites, an admin, a manager and an agent of site 1, an agent of site 2, a signup session. */
     record Org(UUID id, String name, UUID site1, UUID site2, UUID admin, UUID manager1, UUID agent1, UUID agent2, UUID signup, String token) {
