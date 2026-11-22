@@ -291,7 +291,7 @@ export const plans = () => db.plans;
 export function session(): Session {
   const current = org();
   const name = actorName();
-  return { user: { name, initials: initials(name), role: effectiveRole(), siteIds: userSiteIds(), readOnly: !!you()?.readOnly }, org: current, plan: planOf(current.plan) };
+  return { user: { name, initials: initials(name), role: effectiveRole(), siteIds: userSiteIds(), readOnly: !!you()?.readOnly }, org: current, plan: planOf(current.plan), billing: { notice: current.status === 'PAST_DUE' ? 'PAST_DUE' : 'NONE', dueDate: current.dueDate, suspendOn: null } };
 }
 
 export function dashboard(siteId: string): Dashboard {

@@ -7,7 +7,7 @@
  *   /api/appointments                    appointment-service (staff side)
  */
 import {
-  ApiError,
+  ApiError, type BillingOverview, type DowngradeChoice, type PlanChange,
   type Appointment, type Checkout, type Counter, type Dashboard, type OnboardingInput, type OrgStatus, type OrgType,
   type Plan, type PlanCode, type Queue, type QueueInput, type Session, type SignupDraft, type Site, type SiteInput,
   type StaffInput, type StaffMember, type Ticket,
@@ -18,7 +18,7 @@ import { dayOf, today as todayInCasablanca } from './clock';
 // ---------------------------------------------------------------- what the server sends
 
 type ServerPlan = Omit<Plan, 'monthlyPrice'> & { monthlyPrice: number | null };
-type ServerMe = { user: Session['user']; org: Session['org'] | null; plan: ServerPlan | null };
+type ServerMe = { user: Session['user']; org: Session['org'] | null; plan: ServerPlan | null; billing: Session['billing'] | null };
 type ServerQueue = { id: number; siteId: string; name: string; prefix: string; counter: string; avgServiceMinutes: number; waiting: number; estimatedWaitMinutes: number; open: boolean };
 type ServerTicket = { id: string; code: string; status: Ticket['status']; queueId: number; queueName: string; counter: string; customerName: string | null; position: number; estimatedWaitMinutes: number; createdAt: string; calledAt: string | null };
 type ServerCounter = { queue: ServerQueue; current: ServerTicket | null; waiting: ServerTicket[] };
@@ -43,7 +43,7 @@ export const plans = async () => (await http<ServerPlan[]>('GET', '/api/platform
 export async function session(): Promise<Session> {
   const me = await http<ServerMe>('GET', '/api/platform/me');
   if (!me.org || !me.plan) throw new ApiError(403, 'NO_ORGANIZATION');
-  return { user: me.user, org: me.org, plan: plan(me.plan) };
+  return { user: me.user, org: me.org, plan: plan(me.plan), billing: me.billing ?? { notice: 'NONE', dueDate: null, suspendOn: null } };
 }
 
 export const sites = () => http<Site[]>('GET', '/api/platform/sites');
@@ -238,4 +238,19 @@ export async function onboarding(input: OnboardingInput): Promise<{ invited: { e
   if (!email) return { invited: null };
   const invitation = await inviteStaff({ name: email.split('@')[0], email, role: 'AGENT', siteIds: [site.id] });
   return { invited: { email: invitation.member.email, temporaryPassword: invitation.temporaryPassword } };
+}
+
+// ---------------------------------------------------------------- billing (ORG_ADMIN)
+
+export const billing = () => http<BillingOverview>('GET', '/api/platform/billing');
+export const previewPlanChange = (target: PlanCode) => http<PlanChange>('GET', `/api/platform/billing/plan-change?plan=${encodeURIComponent(target)}`);
+export const changePlan = (target: PlanCode) => http<PlanChange>('POST', '/api/platform/billing/plan-change', { plan: target });
+export const setCancellation = (cancel: boolean) => http<BillingOverview>('POST', '/api/platform/billing/cancellation', { cancel });
+export const downgradeChoice = () => http<DowngradeChoice>('GET', '/api/platform/billing/downgrade-choice');
+export const confirmChoice = (siteIds: string[], staffIds: string[]) => http<DowngradeChoice>('POST', '/api/platform/billing/downgrade-choice', { siteIds, staffIds });
+
+/** Pays everything owed on the provider's page (Stripe TEST mode, or the fake provider's simulated page). */
+export async function payNow() {
+  const { redirectUrl } = await http<{ redirectUrl: string }>('POST', '/api/platform/billing/checkout');
+  window.location.assign(redirectUrl);
 }

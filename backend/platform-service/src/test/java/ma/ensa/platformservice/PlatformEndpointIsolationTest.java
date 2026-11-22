@@ -109,7 +109,22 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
             entry("POST /api/platform/staff", t -> post("/api/platform/staff").contentType(MediaType.APPLICATION_JSON)
                     .content("{\"name\":\"New Agent\",\"email\":\"" + UUID.randomUUID() + "@new.test\",\"role\":\"AGENT\",\"siteIds\":[\"" + t.site() + "\"]}")),
             entry("PUT /api/platform/staff/{id}/active", t -> put("/api/platform/staff/" + t.member() + "/active")
-                    .contentType(MediaType.APPLICATION_JSON).content("{\"active\":false}")));
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"active\":false}")),
+            // billing: always the CALLER's organization (no id in the path); ids of another organization in a body are ignored
+            entry("GET /api/platform/billing", t -> get("/api/platform/billing")),
+            entry("POST /api/platform/billing/checkout", t -> post("/api/platform/billing/checkout")),
+            entry("GET /api/platform/billing/plan-change", t -> get("/api/platform/billing/plan-change").param("plan", "PRO")),
+            entry("POST /api/platform/billing/plan-change", t -> post("/api/platform/billing/plan-change")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"plan\":\"PRO\"}")),
+            entry("POST /api/platform/billing/cancellation", t -> post("/api/platform/billing/cancellation")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"cancel\":true}")),
+            entry("GET /api/platform/billing/downgrade-choice", t -> get("/api/platform/billing/downgrade-choice")),
+            entry("POST /api/platform/billing/downgrade-choice", t -> post("/api/platform/billing/downgrade-choice")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"siteIds\":[\"" + t.site() + "\"],\"staffIds\":[\"" + t.member() + "\"]}")));
+
+    /** Billing endpoints that reach the caller's own organization whatever the target: a success is about the caller only. */
+    static final Set<String> CALLERS_OWN = Set.of("GET /api/platform/billing", "POST /api/platform/billing/checkout", "GET /api/platform/billing/plan-change",
+            "POST /api/platform/billing/plan-change", "POST /api/platform/billing/cancellation", "GET /api/platform/billing/downgrade-choice");
 
     static final Map<String, Function<Org, MockHttpServletRequestBuilder>> SIGNUP_CASES = Map.of(
             "GET /api/platform/signup/{signupId}", o -> get("/api/platform/signup/" + o.signup()),
@@ -181,8 +196,16 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
             resetData();
             MvcResult result = mvc.perform(TENANT_CASES.get(endpoint).apply(new Target(A, A.site1(), A.agent1()))
                     .with(signedAs(A.adminContext()))).andReturn();
-            assertThat(result.getResponse().getStatus()).as(endpoint + " on its own data: " + result.getResponse().getContentAsString())
-                    .isIn(200, 201);
+            String body = result.getResponse().getContentAsString();
+            if (endpoint.equals("POST /api/platform/billing/checkout")) {
+                // reached A's billing and refused by the rule: A owes nothing
+                assertThat(body).as(endpoint).contains("NOTHING_TO_PAY");
+            } else if (endpoint.equals("POST /api/platform/billing/downgrade-choice")) {
+                // reached A's choice and refused by the rule: the admin must stay active
+                assertThat(body).as(endpoint).contains("INVALID");
+            } else {
+                assertThat(result.getResponse().getStatus()).as(endpoint + " on its own data: " + body).isIn(200, 201);
+            }
         }
         for (String endpoint : SIGNUP_CASES.keySet()) {
             resetData();
@@ -314,12 +337,16 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
         String body = result.getResponse().getContentAsString();
         assertThat(body).as(what + " leaks nothing of the victim").doesNotContain(victim.id().toString()).doesNotContain(victim.name())
                 .doesNotContain(victim.site1().toString()).doesNotContain(victim.agent1().toString());
+        if (status == 409 && CALLERS_OWN.stream().anyMatch(what::endsWith)) {
+            return; // the caller's own billing answered by a business rule (e.g. NOTHING_TO_PAY): nothing of the victim involved
+        }
         if (!(status == 200 || status == 201)) {
             assertThat(status).as(what + " answered " + status + " " + body).isIn(400, 403, 404);
         } else {
             // a success is only allowed on the caller's own organization (e.g. GET /me, a new site of A)
-            assertThat(List.of("GET /api/platform/me", "GET /api/platform/sites", "GET /api/platform/staff", "POST /api/platform/sites"))
-                    .as(what + " answered " + status).anyMatch(what::endsWith);
+            List<String> allowed = new java.util.ArrayList<>(List.of("GET /api/platform/me", "GET /api/platform/sites", "GET /api/platform/staff", "POST /api/platform/sites"));
+            allowed.addAll(CALLERS_OWN);
+            assertThat(allowed).as(what + " answered " + status).anyMatch(what::endsWith);
         }
     }
 

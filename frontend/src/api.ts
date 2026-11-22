@@ -111,16 +111,35 @@ export const AUDIT_CODES = [
 export type AuditCode = (typeof AUDIT_CODES)[number];
 export type AuditEntry = { id: string; at: string; actor: string; code: AuditCode; detail: string };
 
+/** The banner every member sees, computed by the server: D-2 warning, or PAST_DUE with the suspension day. */
+export type BillingNotice = { notice: 'NONE' | 'DUE_SOON' | 'PAST_DUE'; dueDate: string | null; suspendOn: string | null };
+
 export type Session = {
   user: { name: string; initials: string; role: Role; siteIds: string[]; readOnly: boolean };
   org: Organization;
   plan: Plan;
+  billing: BillingNotice;
+};
+
+/** Amounts in centimes of MAD; null while the plan price is not decided. */
+export type Invoice = {
+  id: string; number: string; kind: 'FIRST_MONTH' | 'MONTHLY' | 'UPGRADE'; plan: PlanCode;
+  periodStart: string; periodEnd: string; amountMinor: number | null; currency: string; dueDate: string;
+  status: 'OPEN' | 'PAID' | 'VOID'; issuedAt: string; paidAt: string | null;
+};
+
+/** The organization's billing (ORG_ADMIN), as the server computes it. */
+export type BillingOverview = {
+  plan: PlanCode; pendingPlan: PlanCode | null; pendingFrom: string | null; status: OrgStatus; suspensionReason: SuspensionReason | null;
+  dueDate: string | null; cancelAtPeriodEnd: boolean; cancelledOn: string | null; selectionRequired: boolean;
+  canPay: boolean; canChangePlan: boolean; notice: BillingNotice; invoices: Invoice[]; provider: 'FAKE' | 'STRIPE';
 };
 
 /** servedToday is null when the server does not count it (yet). */
 export type Dashboard = { waiting: number; servedToday: number | null; appointmentsToday: number; openQueues: number };
 
-export type PlanChange = { effective: 'NOW' | 'NEXT_DUE_DATE'; plan: PlanCode; date: string };
+/** amountMinor: the pro rata charged now (upgrade), or the new monthly price (downgrade); null = to be confirmed. */
+export type PlanChange = { effective: 'NOW' | 'NEXT_DUE_DATE'; plan: PlanCode; date: string; amountMinor?: number | null };
 
 /** After a downgrade: which sites and staff stay active within the new limits. */
 export type DowngradeChoice = {
@@ -175,6 +194,7 @@ export const ERROR_CODES = [
   // sent by the real backend
   'UNAUTHENTICATED', 'NO_ORGANIZATION', 'PLATFORM_UNAVAILABLE', 'EMAIL_TAKEN', 'WEAK_PASSWORD', 'EMAIL_NOT_VERIFIED',
   'NOT_PENDING_PAYMENT', 'INVALID_TOKEN', 'QUEUE_HAS_TICKETS', 'CONFLICT', 'INVALID_TRANSITION',
+  'NOTHING_TO_PAY', 'PRICE_NOT_SET', 'PAYMENT_PROVIDER_UNAVAILABLE', 'UNAVAILABLE',
   // a feature of the organization space the backend does not offer yet (step 2B)
   'NOT_CONNECTED',
 ] as const;
@@ -261,10 +281,15 @@ export const api = {
   reminders: (): Promise<{ available: boolean; enabled: boolean }> => notConnected(),
   setReminders: (_on: boolean): Promise<{ available: boolean; enabled: boolean }> => notConnected(),
   audit: (): Promise<AuditEntry[]> => notConnected(),
-  changePlan: (_plan: PlanCode): Promise<PlanChange> => notConnected(),
-  downgradeChoice: (): Promise<DowngradeChoice> => notConnected(),
-  confirmChoice: (_siteIds: string[], _staffIds: string[]): Promise<DowngradeChoice> => notConnected(),
-  payNow: (): Promise<void> => notConnected(),
+
+  // billing (ORG_ADMIN) - real backend
+  billing: server.billing,
+  previewPlanChange: server.previewPlanChange,
+  changePlan: server.changePlan,
+  setCancellation: server.setCancellation,
+  downgradeChoice: server.downgradeChoice,
+  confirmChoice: server.confirmChoice,
+  payNow: server.payNow,
 
   // public customer pages: reached by QR code or link, no account - PROTOTYPE store (step 2B)
   publicQueue: (code: string) => memory.call(() => memory.publicQueue(code)),

@@ -28,7 +28,8 @@ public final class OrganizationDtos {
     }
 
     /** organization and plan are null when the user belongs to no organization. */
-    public record Me(UserView user, OrganizationView org, PlanView plan) {
+    /** billing: the banner every member sees, computed on the server's clock (null without an organization). */
+    public record Me(UserView user, OrganizationView org, PlanView plan, ma.ensa.platformservice.billing.OrganizationBilling.Notice billing) {
     }
 
     public record SiteView(UUID id, UUID orgId, String name, String city, String address, String shortName,

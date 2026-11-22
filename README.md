@@ -69,15 +69,73 @@ bash scripts/smoke.sh            # on a fresh stack
 bash scripts/smoke.sh --not-fresh
 ```
 
-### Simulated for now
+### Billing, statuses, and what is still simulated
 
-- **E-mail**: messages are stored in the platform's `email_outbox`; the signup screen shows its own
-  messages (`platform.email.simulated`, on by default). A real sender replaces `OutboxEmailSender`
-  behind the `EmailSender` interface.
-- **Payment**: no payment provider is connected. `POST /api/platform/signup/{id}/simulated-payment`
-  activates the organization (`platform.payments.simulated`, 404 when off).
-- **Customer pages** (QR code, ticket, booking) and the **platform console** still run on the
-  in-memory prototype store in the browser and are labelled PROTOTYPE (step 2B).
+- **One status** per organization (`PENDING_PAYMENT`, `ACTIVE`, `PAST_DUE`, `SUSPENDED` with
+  `UNPAID`/`MANUAL`, `CANCELLED`), changed only by the platform through one state machine
+  (`StatusMachine`, one table of allowed transitions). A database trigger refuses any change of
+  status, plan or due date outside the platform's own context. A refused transition is audited
+  with the code `TRANSITION_REFUSED`.
+- **Calendar** (Africa/Casablanca, one injectable `Clock`): first month pro rata, then the full
+  month on the 1st (D); warning e-mail on D-2; `PAST_DUE` on D (full access, banner);
+  `SUSPENDED/UNPAID` on D+3; a payment reactivates an UNPAID suspension at once; a MANUAL one is
+  lifted by a SUPER_ADMIN only. Cancellation takes effect at the period end; data is purged 90
+  days later (`PLATFORM_PURGE_DAYS`), invoices kept. The daily job runs at 00:05.
+- **Payments**: `PaymentProvider` with a **fake provider** (default, no keys needed: its checkout
+  page in the web app says SIMULATED, and it signs the same event Stripe would send) and
+  **Stripe in TEST mode only** (see below). The organization becomes ACTIVE only when the signed
+  webhook arrives, never because the browser comes back from the payment page.
+- **E-mail**: still simulated: every message (signup, D-2, late, suspended, reactivated,
+  cancelled) lands in the platform's `email_outbox`. A real sender replaces `OutboxEmailSender`
+  behind `EmailSender`.
+- **Plan prices are not decided** (`NULL` in the plan table): invoices say "to be confirmed".
+  To try Stripe, set `PLATFORM_PROVISIONAL_PRICES` in `.env`.
+- **Customer pages** (QR code, ticket, booking) and the **platform console** screens still run on
+  the in-memory prototype store and are labelled PROTOTYPE. Their backend exists for tickets
+  (`/api/public/**`) and for the provider (`/api/platform/admin/**`); the screens come later.
+
+### Stripe in test mode
+
+You create the keys yourself; they go in `.env` (git-ignored), never in the repository:
+
+1. In the Stripe Dashboard, switch to **Test mode**, then Developers > API keys: copy the
+   **Secret key** (`sk_test_...`) into `STRIPE_SECRET_KEY`. A live key (`sk_live_`) is refused
+   at startup.
+2. Install the Stripe CLI and forward the events to the gateway (port `GATEWAY_PORT`):
+
+   ```sh
+   stripe login
+   stripe listen --forward-to localhost:8888/api/platform/webhooks/stripe
+   ```
+
+   It prints a signing secret (`whsec_...`): put it in `STRIPE_WEBHOOK_SECRET`.
+3. Give provisional prices, e.g. `PLATFORM_PROVISIONAL_PRICES=ESSENTIEL:19900,PRO:49900,MULTI_SITES:99900`.
+4. Restart platform-service (`docker compose up -d platform-service`). Its log says
+   `payment provider: STRIPE`.
+5. Pay with Stripe's test card `4242 4242 4242 4242` (any future date, any CVC) on Stripe's page.
+
+With both Stripe values empty, the fake provider is used (`payment provider: FAKE`).
+
+### The provider's first SUPER_ADMIN
+
+Once, with the stack running (no default password; the values stay in your shell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\create-super-admin.ps1
+```
+
+or `SUPER_ADMIN_EMAIL=... SUPER_ADMIN_PASSWORD=... scripts/create-super-admin.sh`. A second run
+creates nothing. The provider API has no screen yet: `GET /api/platform/admin/organizations`,
+`POST /api/platform/admin/organizations/{id}/suspend`, `/lift`, `/extend-grace`. It returns
+organizations with status, plan and usage counters only, never a person's name or e-mail.
+
+### Accounting (Odoo or other)
+
+Not built. A connector would be a consumer of the platform's own billing facts, NOT a payment
+provider: invoices are issued in `Invoices` (`invoice` table) and payments are applied in
+`PaymentApplication` (`payment`, `payment_invoice`). The clean way is to publish
+"invoice issued" / "payment applied" events from those two places (an outbox table read by the
+connector), so accounting never changes a status and a slow ERP never blocks a webhook.
 
 ## API (through the gateway)
 
@@ -87,7 +145,12 @@ bash scripts/smoke.sh --not-fresh
 | POST | `/api/platform/signup` | public: organization (PENDING_PAYMENT) + first ORG_ADMIN |
 | POST | `/api/platform/signup/verify` | public, one-time e-mail token |
 | GET | `/api/platform/signup/{id}`, `/{id}/emails` | the unfinished signup (`X-Signup-Token`) |
-| POST | `/api/platform/signup/{id}/simulated-payment` | the unfinished signup (`X-Signup-Token`) |
+| POST | `/api/platform/signup/{id}/checkout` | the unfinished signup (`X-Signup-Token`): provider checkout |
+| POST | `/api/platform/webhooks/{stripe\|fake}` | the payment provider, signature on the raw body |
+| POST | `/api/platform/payments/fake/complete` | the fake provider's page (session reference) |
+| GET | `/api/platform/billing`, `/billing/plan-change?plan=`, `/billing/downgrade-choice` | ORG_ADMIN |
+| POST | `/api/platform/billing/checkout`, `/plan-change`, `/cancellation`, `/downgrade-choice` | ORG_ADMIN (allowed while suspended; the rules decide) |
+| GET / POST | `/api/platform/admin/organizations`, `/{id}/suspend`, `/lift`, `/extend-grace` | SUPER_ADMIN (SUPPORT: read) |
 | GET | `/api/platform/me` | any member |
 | GET | `/api/platform/sites` | any member (their own sites) |
 | POST / PUT | `/api/platform/sites`, `/sites/{id}` | ORG_ADMIN (plan site limit, branding module) |
@@ -101,7 +164,10 @@ bash scripts/smoke.sh --not-fresh
 | POST | `/api/tickets/{id}/served`, `/api/tickets/{id}/no-show` | members of the site |
 | GET / PUT | `/api/site-hours/{siteId}` | members of the site / MANAGER, ORG_ADMIN |
 | GET | `/api/appointments?siteId=` | members of the site |
+| POST | `/api/appointments` | members of the site (refused when the organization's REAL status is not ACTIVE/PAST_DUE) |
 | POST | `/api/appointments/{id}/complete`, `/{id}/no-show` | members of the site |
+| GET / POST | `/api/public/queues/{code}`, `/{code}/tickets` | customers (QR code), no account |
+| GET / POST | `/api/public/tickets/{id}`, `/{id}/cancel` | customers (ticket id), no account |
 
 Errors are `{"code": "...", "status": n}` with a stable code (`PLAN_LIMIT`, `MODULE_LOCKED`,
 `LAST_ADMIN`, `EMAIL_TAKEN`, `ORG_NOT_ACTIVE`, ...). Schemas are owned by Flyway; migrations are

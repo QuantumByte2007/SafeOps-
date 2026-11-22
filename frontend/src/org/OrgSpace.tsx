@@ -9,7 +9,6 @@ import { TriangleAlert, ArrowLeft, Building2, CalendarDays, ChevronDown, Chevron
 import { ApiError, api, type ModuleCode, type Plan, type Role, type Session, type Site } from '../api';
 import { login, logout } from '../auth';
 import { VocabularyProvider, errorText, formatDay, formatToday, useT, type TKey } from '../i18n';
-import { addDays } from '../clock';
 import { useApi } from '../shared/use-api';
 import { Brand, LockedBadge, lowestPlanWith, planName } from '../shared/ui';
 import { DashboardPage } from './Dashboard';
@@ -178,13 +177,23 @@ function BillingBanner() {
   const t = useT();
   const { session } = useOrg();
   const { org, user } = session;
-  if (org.status === 'PAST_DUE') {
-    const due = org.dueDate ?? '';
-    const suspendOn = due ? addDays(due, 3) : '';
+  // dates computed by the server (Africa/Casablanca), never by the browser
+  const { notice, dueDate, suspendOn } = session.billing;
+  if (notice === 'DUE_SOON' && dueDate) {
+    return (
+      <div className="status-banner amber" data-testid="banner-due-soon">
+        <TriangleAlert size={18} />
+        <span>{t('billing.banner.dueSoon', { due: formatDay(dueDate) })}</span>
+        {user.role === 'ORG_ADMIN' && <Link href="/app/plan" className="text-link">{t('org.banner.pay')}</Link>}
+      </div>
+    );
+  }
+  if (org.status === 'PAST_DUE' || notice === 'PAST_DUE') {
+    const due = dueDate ?? org.dueDate ?? '';
     return (
       <div className="status-banner amber" data-testid="banner-past-due">
         <TriangleAlert size={18} />
-        <span>{t('org.banner.pastDue', { due: due ? formatDay(due) : '', suspendOn: suspendOn ? formatDay(suspendOn) : '' })}</span>
+        <span>{t('org.banner.pastDue', { due: due ? formatDay(due) : '', suspendOn: suspendOn ? formatDay(suspendOn) : '—' })}</span>
         {user.role === 'ORG_ADMIN' && <Link href="/app/plan" className="text-link">{t('org.banner.pay')}</Link>}
       </div>
     );

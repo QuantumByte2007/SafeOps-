@@ -54,6 +54,8 @@ FORGED=(-H 'X-Auth-Subject: attacker' -H 'X-Auth-Org-Id: 00000000-0000-0000-0000
 for path in /api/platform/me /api/platform/staff "/api/queues?siteId=s1" "/api/appointments?siteId=s1"; do
   check "gateway, no token, forged headers: $path" 401 "$(http_code "${FORGED[@]}" "$GATEWAY$path")"
 done
+check "public queue page through the gateway, unknown code" 404 "$(http_code "$GATEWAY/api/public/queues/no-such-code")"
+check "public ticket creation, unknown code, forged headers ignored" 404 "$(http_code -X POST "${FORGED[@]}" -H 'Content-Type: application/json' -d '{}' "$GATEWAY/api/public/queues/no-such-code/tickets")"
 check "gateway, invalid bearer token" 401 "$(http_code -H 'Authorization: Bearer not-a-token' "${FORGED[@]}" "$GATEWAY/api/platform/me")"
 # straight at the services, from inside the backend network: the gateway is not in the way
 for target in "platform-service:8085/api/platform/me" "queue-service:8081/api/queues?siteId=s1" "appointment-service:8082/api/appointments?siteId=s1"; do
@@ -95,6 +97,19 @@ if [ "$FRESH" = 1 ]; then
   check "exactly one organization now" 1 "$(super "$(value PLATFORM_DB_NAME platform)" 'SELECT count(*) FROM organization')"
   check "exactly one Keycloak account now" 1 "$(kc_users)"
 fi
+
+# ---------------------------------------------------------------- 4. Keycloak bootstrap twice
+echo "4. re-running the Keycloak bootstrap twice changes nothing and breaks nothing"
+secret_hash() { $DC exec -T platform-service sh -c 'sha256sum /bootstrap/platform.properties 2>/dev/null | cut -c1-64'; }
+before_hash="$(secret_hash)"
+for run in 1 2; do
+  $DC run --rm --no-deps keycloak-init >/dev/null 2>&1
+  check "keycloak-init run $run succeeds" 0 "$?"
+done
+check "the platform's client secret is unchanged (compared by hash, never printed)" "$before_hash" "$(secret_hash)"
+# platform-service still talks to Keycloak's admin API: a new signup creates its account
+again="$(curl -s -X POST "$GATEWAY/api/platform/signup" -H 'Content-Type: application/json'   -d "{\"organizationName\":\"Smoke twice\",\"type\":\"agency\",\"plan\":\"ESSENTIEL\",\"adminName\":\"Smoke Two\",\"email\":\"twice-$(date +%s)@example.test\",\"password\":\"Smoke-test-$(date +%s)-pass\"}")"
+check "platform-service still creates Keycloak accounts after the reruns" PENDING_PAYMENT "$(json "$again" status)"
 
 echo
 echo "$passed passed, $failed failed"

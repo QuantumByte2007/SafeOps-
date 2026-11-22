@@ -47,11 +47,13 @@ public class OrganizationService {
 
     private final JdbcClient jdbc;
     private final IdentityProvider identity;
+    private final ma.ensa.platformservice.billing.OrganizationBilling billing;
     private final Clock clock;
 
-    public OrganizationService(JdbcClient jdbc, IdentityProvider identity, Clock clock) {
+    public OrganizationService(JdbcClient jdbc, IdentityProvider identity, Clock clock, ma.ensa.platformservice.billing.OrganizationBilling billing) {
         this.jdbc = jdbc;
         this.identity = identity;
+        this.billing = billing;
         this.clock = clock;
     }
 
@@ -62,14 +64,15 @@ public class OrganizationService {
         TenantContext caller = TenantContextHolder.require();
         if (!caller.hasOrganization()) {
             String name = caller.email().isEmpty() ? caller.subject() : caller.email();
-            return new Me(new UserView(name, initials(name), "", List.of(), false), null, null);
+            return new Me(new UserView(name, initials(name), caller.role(), List.of(), false), null, null, null);
         }
         OrganizationView org = jdbc.sql("SELECT * FROM organization WHERE id = ?::uuid").param(caller.organizationId())
                 .query(OrganizationService::organization).optional()
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND"));
         String name = jdbc.sql("SELECT display_name FROM membership WHERE organization_id = ?::uuid AND user_subject = ?")
                 .params(caller.organizationId(), caller.subject()).query(String.class).optional().orElse(caller.email());
-        return new Me(new UserView(name, initials(name), caller.role(), caller.siteIds(), caller.readOnly()), org, plan(org.plan()));
+        return new Me(new UserView(name, initials(name), caller.role(), caller.siteIds(), caller.readOnly()), org, plan(org.plan()),
+                billing.notice(org.id()));
     }
 
     // ---------------------------------------------------------------- sites
@@ -265,7 +268,7 @@ public class OrganizationService {
     static OrganizationView organization(ResultSet rs, int i) throws SQLException {
         return new OrganizationView((UUID) rs.getObject("id"), rs.getString("name"), rs.getString("type"), rs.getString("plan_code"),
                 rs.getString("pending_plan_code"), rs.getString("status"), rs.getString("suspension_reason"),
-                rs.getObject("due_date", LocalDate.class), rs.getObject("created_at", OffsetDateTime.class), false);
+                rs.getObject("due_date", LocalDate.class), rs.getObject("created_at", OffsetDateTime.class), rs.getBoolean("selection_required"));
     }
 
     static SiteView site(ResultSet rs, int i) throws SQLException {
