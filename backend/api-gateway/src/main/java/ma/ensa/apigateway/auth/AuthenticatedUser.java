@@ -13,7 +13,8 @@ import java.util.Set;
  * What the gateway actually needs out of a verified token: who the caller is and what they
  * are allowed to do. Everything else in the token stays behind.
  * <p>
- * Keycloak splits roles in two: "realm_access.roles" are realm-wide, and
+ * Organizations, roles in them and sites are NOT read from the token: they live in the platform
+ * database (memberships), see CallerContextResolver. Keycloak splits roles in two: "realm_access.roles" are realm-wide, and
  * "resource_access.{clientId}.roles" are per client. Both are kept, because
  * flattening them loses the client they belong to - "admin" on realm-management is not
  * "admin" on your own service.

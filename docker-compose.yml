@@ -1,7 +1,8 @@
 # Tiko development stack. Copy .env.example to .env and replace all credential placeholders.
 # Internal databases and backend services are never published to the host by default.
 
-name: tiko
+# Not "tiko": that name belongs to an older stack that may still run on the same machine.
+name: tiko-v2
 
 services:
   keycloak:
@@ -34,24 +35,23 @@ services:
       interval: 5s
       timeout: 5s
       retries: 40
-      start_period: 20s
+      # the first start builds Keycloak's optimized image (minutes on a loaded machine)
+      start_period: 300s
 
   keycloak-init:
     image: quay.io/keycloak/keycloak:26.7.5
     entrypoint: ["/bin/bash", "/bootstrap.sh"]
-    # Root is required only to set the gateway-owned secret file on the named volume.
+    # Root is required only to set each service's secret file on its own named volume.
     user: "0:0"
     environment:
       KC_URL: http://keycloak:8080
       KC_ADMIN: ${KC_ADMIN}
       KC_ADMIN_PASSWORD: ${KC_ADMIN_PASSWORD}
       FRONTEND_ORIGINS: "http://localhost:${FRONTEND_PORT},http://localhost:${FRONTEND_DEV_PORT}"
-      TIKO_CLIENT_PASSWORD: ${TIKO_CLIENT_PASSWORD}
-      TIKO_AGENT_PASSWORD: ${TIKO_AGENT_PASSWORD}
-      TIKO_ADMIN_PASSWORD: ${TIKO_ADMIN_PASSWORD}
     volumes:
       - ./keycloak/bootstrap.sh:/bootstrap.sh:ro
       - gateway-secrets:/bootstrap
+      - platform-secrets:/platform-bootstrap
     tmpfs:
       - /tmp
     read_only: true
@@ -79,9 +79,9 @@ services:
       APPOINTMENTS_DB_NAME: ${APPOINTMENTS_DB_NAME}
       APPOINTMENTS_DB_USER: ${APPOINTMENTS_DB_USER}
       APPOINTMENTS_DB_PASSWORD: ${APPOINTMENTS_DB_PASSWORD}
-      PROFILES_DB_NAME: ${PROFILES_DB_NAME}
-      PROFILES_DB_USER: ${PROFILES_DB_USER}
-      PROFILES_DB_PASSWORD: ${PROFILES_DB_PASSWORD}
+      PLATFORM_DB_NAME: ${PLATFORM_DB_NAME}
+      PLATFORM_DB_USER: ${PLATFORM_DB_USER}
+      PLATFORM_DB_PASSWORD: ${PLATFORM_DB_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./db/init.sh:/docker-entrypoint-initdb.d/10-init-databases.sh:ro
@@ -103,12 +103,60 @@ services:
       retries: 20
       start_period: 10s
 
+  platform-service:
+    build:
+      context: ./backend
+      dockerfile: platform-service/Dockerfile
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${PLATFORM_DB_NAME}"
+      SPRING_DATASOURCE_USERNAME: ${PLATFORM_DB_USER}
+      SPRING_DATASOURCE_PASSWORD: ${PLATFORM_DB_PASSWORD}
+      # shared with the api-gateway: only requests it signed are served
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
+      KEYCLOAK_INTERNAL_URL: http://keycloak:8080
+      # links in the (simulated) e-mails point to the web app served by the frontend container
+      PLATFORM_PUBLIC_URL: http://localhost:${FRONTEND_PORT}
+      SPRING_CONFIG_IMPORT: optional:file:/bootstrap/platform.properties
+      # payments: Stripe TEST mode when both keys are set (from .env, never committed), else the fake provider
+      PLATFORM_PAYMENTS_PROVIDER: ${PLATFORM_PAYMENTS_PROVIDER:-auto}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      # plan prices are not decided: provisional TEST prices (centimes), only to try Stripe test mode
+      PLATFORM_PROVISIONAL_PRICES: ${PLATFORM_PROVISIONAL_PRICES:-}
+      # purge of a cancelled organization in the other services
+      PLATFORM_SERVICES_QUEUEURL: http://queue-service:8081
+      PLATFORM_SERVICES_APPOINTMENTURL: http://appointment-service:8082
+    volumes:
+      - platform-secrets:/bootstrap:ro
+    # internal only: no published port, reachable through the gateway
+    tmpfs:
+      - /tmp
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 0.75
+    restart: unless-stopped
+    networks:
+      - backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      keycloak-init:
+        condition: service_completed_successfully
+
   queue-service:
-    build: ./backend/queue-service
+    build:
+      context: ./backend
+      dockerfile: queue-service/Dockerfile
     environment:
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${QUEUE_DB_NAME}"
       SPRING_DATASOURCE_USERNAME: ${QUEUE_DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${QUEUE_DB_PASSWORD}
+      # shared with the api-gateway: only requests it signed are served
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
+      # the REAL organization status, asked on every ticket / appointment creation
+      PLATFORM_SERVICE_URL: http://platform-service:8085
     tmpfs:
       - /tmp
     read_only: true
@@ -124,31 +172,17 @@ services:
         condition: service_healthy
 
   appointment-service:
-    build: ./backend/appointment-service
+    build:
+      context: ./backend
+      dockerfile: appointment-service/Dockerfile
     environment:
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${APPOINTMENTS_DB_NAME}"
       SPRING_DATASOURCE_USERNAME: ${APPOINTMENTS_DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${APPOINTMENTS_DB_PASSWORD}
-    tmpfs:
-      - /tmp
-    read_only: true
-    security_opt:
-      - no-new-privileges:true
-    mem_limit: 512m
-    cpus: 0.75
-    restart: unless-stopped
-    networks:
-      - backend
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  profile-notification-service:
-    build: ./backend/profile-notification-service
-    environment:
-      SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${PROFILES_DB_NAME}"
-      SPRING_DATASOURCE_USERNAME: ${PROFILES_DB_USER}
-      SPRING_DATASOURCE_PASSWORD: ${PROFILES_DB_PASSWORD}
+      # shared with the api-gateway: only requests it signed are served
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
+      # the REAL organization status, asked on every ticket / appointment creation
+      PLATFORM_SERVICE_URL: http://platform-service:8085
     tmpfs:
       - /tmp
     read_only: true
@@ -164,14 +198,18 @@ services:
         condition: service_healthy
 
   api-gateway:
-    build: ./backend/api-gateway
+    build:
+      context: ./backend
+      dockerfile: api-gateway/Dockerfile
     environment:
       PROVIDER_URL: http://keycloak:8080
       PROVIDER_JWT_ISSUER: http://localhost:${KEYCLOAK_PORT}/realms/tiko
       PROVIDER_SELF_TEST: "true"
       QUEUE_SERVICE_URL: http://queue-service:8081
       APPOINTMENT_SERVICE_URL: http://appointment-service:8082
-      PROFILE_SERVICE_URL: http://profile-notification-service:8083
+      PLATFORM_SERVICE_URL: http://platform-service:8085
+      # signs each request's caller context; the services check it
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
       SPRING_CONFIG_IMPORT: optional:file:/bootstrap/gateway.properties
     volumes:
       - gateway-secrets:/bootstrap:ro
@@ -195,7 +233,7 @@ services:
         condition: service_healthy
       appointment-service:
         condition: service_healthy
-      profile-notification-service:
+      platform-service:
         condition: service_healthy
 
   frontend:
@@ -232,6 +270,7 @@ volumes:
   keycloak-quarkus-cache:
   postgres-data:
   gateway-secrets:
+  platform-secrets:
 
 networks:
   edge:

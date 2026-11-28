@@ -1,4 +1,10 @@
 .env
+.env.*
+!.env.example
 **/target/
 node_modules/
 dist/
+test-results/
+playwright-report/
+
+/.idea/
