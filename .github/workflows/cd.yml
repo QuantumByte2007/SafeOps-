@@ -67,15 +67,16 @@ jobs:
           OWNER_REPOSITORY: ${{ github.repository }}
         shell: bash
         run: |
-          repository="${OWNER_REPOSITORY,,}"
-          image="ghcr.io/${repository}/${IMAGE_NAME}"
+          owner="${OWNER_REPOSITORY%%/*}"
+          owner="${owner,,}"
+          image="ghcr.io/${owner}/safeops/${IMAGE_NAME}"
           {
             echo "image=${image}"
             echo "tags<<EOF"
             echo "${image}:${SHA}"
-            if [[ "$REF" == "refs/heads/main" ]]; then
+            if [[ "$REF" == "main" ]]; then
               echo "${image}:latest"
-            elif [[ "$REF" == "refs/heads/develop" ]]; then
+            elif [[ "$REF" == "develop" ]]; then
               echo "${image}:dev-${SHA}"
             fi
             echo "EOF"
