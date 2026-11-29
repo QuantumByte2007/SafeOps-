@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
           cache: maven
           cache-dependency-path: backend/tiko-context/pom.xml
 
@@ -53,15 +53,13 @@ jobs:
           - eureka-server
           - onboarding-service
           - platform-service
-          - profile-notification-service
           - queue-service
-          - staff-admin
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "25"
           cache: maven
           cache-dependency-path: backend/${{ matrix.service }}/pom.xml
 

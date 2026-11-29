@@ -10,3 +10,5 @@ playwright-report/
 
 
 /.idea/
+/backend/profile-notification-service/
+/backend/staff-admin/
