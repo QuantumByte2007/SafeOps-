@@ -1,4 +1,73 @@
-name: ci-dev.yml
+name: ci-dev
+
 on:
+  push:
+    branches:
+      - main
+      - feature1
+  pull_request:
+    branches:
+      - main
+      - feature1
+
+
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  shared-dependency:
+    name: context-dependency
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          cache-dependency-path: backend/tiko-context/pom.xml
+
+      - name: Compile and install tiko-context
+        run: mvn -B -f backend/tiko-context/pom.xml install -DskipTests
+
+      - name: Upload the Maven artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: context-artifact
+          path: ~/.m2/repository/ma/ensa/tiko-context
+          retention-days: 1
+
+  backend:
+    needs: shared-dependency
+    name: backend-${{ matrix.service }}
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - api-gateway
+          - appointment-service
+          - config-service
+          - eureka-server
+          - onboarding-service
+          - platform-service
+          - queue-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          cache-dependency-path: backend/${{ matrix.service }}/pom.xml
+
+      - name: Download tiko-context artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: context-artifact
+          path: ~/.m2/repository/ma/ensa/tiko-context
+
+      - name: Build service
+        run: mvn -B -f backend/${{ matrix.service }}/pom.xml verify -DskipTests
