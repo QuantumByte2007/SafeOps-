@@ -21,6 +21,18 @@ public class Appointment {
     @Id
     private UUID id;
 
+    @Column(name = "booking_token")
+    private UUID bookingToken;
+
+    @Column(name = "manage_hash", length = 64)
+    private String legacyManageHash;
+
+    @Column(name = "ticket_id")
+    private UUID ticketId;
+
+    @Column(name = "booked_service_name", length = 80)
+    private String bookedServiceName;
+
     // legacy: customers have no account any more; null for new appointments
     @Column(name = "owner_subject", length = 255)
     private String ownerSubject;
@@ -94,6 +106,31 @@ public class Appointment {
             throw new IllegalStateException("only a booked appointment can be closed");
         }
         status = outcome;
+    }
+
+    UUID getTicketId() {
+        return ticketId;
+    }
+
+    void linkTicket(UUID ticketId) {
+        this.ticketId = ticketId;
+    }
+
+    String getBookedServiceName() {
+        return bookedServiceName;
+    }
+
+    void setBookedServiceName(String name) {
+        bookedServiceName = name;
+    }
+
+    void assignCitizen(String subject) {
+        ownerSubject = subject;
+    }
+
+    UUID issueBookingToken() {
+        bookingToken = UUID.randomUUID();
+        return bookingToken;
     }
 
     public UUID getId() { return id; }

@@ -103,10 +103,10 @@ services:
       retries: 20
       start_period: 10s
 
-  platform-service:
+  organization-service:
     build:
       context: ./backend
-      dockerfile: platform-service/Dockerfile
+      dockerfile: organization-service/Dockerfile
     environment:
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${PLATFORM_DB_NAME}"
       SPRING_DATASOURCE_USERNAME: ${PLATFORM_DB_USER}
@@ -150,13 +150,20 @@ services:
       context: ./backend
       dockerfile: queue-service/Dockerfile
     environment:
+      TIKO_ESTIMATION_URL: http://estimation-service:8086
+      TIKO_NOTIFICATIONS_RABBIT_ENABLED: "true"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: tiko
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      SPRING_RABBITMQ_PUBLISHER_CONFIRM_TYPE: correlated
+      SPRING_RABBITMQ_PUBLISHER_RETURNS: "true"
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${QUEUE_DB_NAME}"
       SPRING_DATASOURCE_USERNAME: ${QUEUE_DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${QUEUE_DB_PASSWORD}
       # shared with the api-gateway: only requests it signed are served
       TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
       # the REAL organization status, asked on every ticket / appointment creation
-      PLATFORM_SERVICE_URL: http://platform-service:8085
+      PLATFORM_SERVICE_URL: http://organization-service:8085
     tmpfs:
       - /tmp
     read_only: true
@@ -171,18 +178,104 @@ services:
       postgres:
         condition: service_healthy
 
+  rabbitmq:
+    image: rabbitmq:4
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: tiko
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    restart: unless-stopped
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  notification-service:
+    build:
+      context: ./backend
+      dockerfile: notification-service/Dockerfile
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
+      PLATFORM_SERVICE_URL: http://organization-service:8085
+    tmpfs:
+      - /tmp
+    read_only: true
+    restart: unless-stopped
+    networks:
+      - backend
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      organization-service:
+        condition: service_healthy
+
+  ticket-service:
+    build:
+      context: ./backend
+      dockerfile: ticket-service/Dockerfile
+    environment:
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
+      QUEUE_SERVICE_URL: http://queue-service:8081
+    tmpfs:
+      - /tmp
+    read_only: true
+    restart: unless-stopped
+    networks:
+      - backend
+
+  user-service:
+    build:
+      context: ./backend
+      dockerfile: user-service/Dockerfile
+    environment:
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
+    tmpfs:
+      - /tmp
+    read_only: true
+    restart: unless-stopped
+    networks:
+      - backend
+
+  estimation-service:
+    build:
+      context: ./backend
+      dockerfile: estimation-service/Dockerfile
+    environment:
+      TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
+    tmpfs:
+      - /tmp
+    read_only: true
+    restart: unless-stopped
+    networks:
+      - backend
+
   appointment-service:
     build:
       context: ./backend
       dockerfile: appointment-service/Dockerfile
     environment:
+      TICKET_SERVICE_URL: http://ticket-service:8089
+      TIKO_NOTIFICATIONS_RABBIT_ENABLED: "true"
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: tiko
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      SPRING_RABBITMQ_PUBLISHER_CONFIRM_TYPE: correlated
+      SPRING_RABBITMQ_PUBLISHER_RETURNS: "true"
       SPRING_DATASOURCE_URL: "jdbc:postgresql://postgres:5432/${APPOINTMENTS_DB_NAME}"
       SPRING_DATASOURCE_USERNAME: ${APPOINTMENTS_DB_USER}
       SPRING_DATASOURCE_PASSWORD: ${APPOINTMENTS_DB_PASSWORD}
       # shared with the api-gateway: only requests it signed are served
       TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
       # the REAL organization status, asked on every ticket / appointment creation
-      PLATFORM_SERVICE_URL: http://platform-service:8085
+      PLATFORM_SERVICE_URL: http://organization-service:8085
+      QUEUE_SERVICE_URL: http://queue-service:8081
     tmpfs:
       - /tmp
     read_only: true
@@ -202,12 +295,14 @@ services:
       context: ./backend
       dockerfile: api-gateway/Dockerfile
     environment:
+      TICKET_SERVICE_URL: http://ticket-service:8089
+      USER_SERVICE_URL: http://user-service:8087
       PROVIDER_URL: http://keycloak:8080
       PROVIDER_JWT_ISSUER: http://localhost:${KEYCLOAK_PORT}/realms/tiko
       PROVIDER_SELF_TEST: "true"
       QUEUE_SERVICE_URL: http://queue-service:8081
       APPOINTMENT_SERVICE_URL: http://appointment-service:8082
-      PLATFORM_SERVICE_URL: http://platform-service:8085
+      PLATFORM_SERVICE_URL: http://organization-service:8085
       # signs each request's caller context; the services check it
       TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
       SPRING_CONFIG_IMPORT: optional:file:/bootstrap/gateway.properties
@@ -227,13 +322,15 @@ services:
       - edge
       - backend
     depends_on:
+      ticket-service:
+        condition: service_healthy
       keycloak-init:
         condition: service_completed_successfully
       queue-service:
         condition: service_healthy
       appointment-service:
         condition: service_healthy
-      platform-service:
+      organization-service:
         condition: service_healthy
 
   frontend:
@@ -269,6 +366,7 @@ volumes:
   keycloak-data:
   keycloak-quarkus-cache:
   postgres-data:
+  rabbitmq-data:
   gateway-secrets:
   platform-secrets:
 

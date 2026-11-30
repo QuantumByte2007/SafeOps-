@@ -16,7 +16,7 @@ export SUPER_ADMIN_NAME="${SUPER_ADMIN_NAME:-Super Admin}"
 
 set +e
 docker compose run --rm --no-deps -e SUPER_ADMIN_EMAIL -e SUPER_ADMIN_PASSWORD -e SUPER_ADMIN_NAME \
-  platform-service --platform.bootstrap.super-admin=true --spring.main.web-application-type=none \
+  organization-service --platform.bootstrap.super-admin=true --spring.main.web-application-type=none \
   --platform.billing.scheduler-enabled=false
 code=$?
 set -e

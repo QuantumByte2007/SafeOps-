@@ -46,6 +46,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     public static final String CONTEXT = TenantContext.class.getName();
 
     private static final String BEARER = "Bearer ";
+    private static final PathPattern CITIZEN = new PathPatternParser().parse("/api/citizen/**");
 
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
@@ -92,8 +93,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         TenantContext context;
         try {
             // organization, status, role and sites come from the platform database, on every request
-            context = contexts.resolve(user, request.getHeader(ORGANIZATION_CHOICE), request.getMethod(),
-                    request.getRequestURI() + (request.getQueryString() == null ? "" : "?" + request.getQueryString()));
+            if (CITIZEN.matches(PathContainer.parsePath(pathWithinApplication(request)))) {
+                context = new TenantContext(user.subject(), user.email(), "", "", TenantContext.CITIZEN, List.of(), false);
+            } else {
+                context = contexts.resolve(user, request.getHeader(ORGANIZATION_CHOICE), request.getMethod(),
+                        request.getRequestURI() + (request.getQueryString() == null ? "" : "?" + request.getQueryString()));
+            }
         } catch (CallerContextResolver.PlatformUnavailableException e) {
             log.warn("caller context unavailable: {}", e.getMessage());
             refuse(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "PLATFORM_UNAVAILABLE");

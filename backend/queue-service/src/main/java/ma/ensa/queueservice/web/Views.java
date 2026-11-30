@@ -27,12 +27,14 @@ public final class Views {
      * What a customer sees of a queue (QR code page). "available" is false whenever the queue
      * cannot take tickets for a reason the customer does not need to know (never billing).
      */
+    public record BookingQueue(Long id, String organizationId, String siteId, String name, List<WeeklyHoursView> hours) {}
+
     public record PublicQueueView(String code, boolean available, String queueName, boolean open, long waiting, long estimatedWaitMinutes) {
     }
 
     /** What a customer sees of their ticket. readOnly: it can be followed, not changed. */
     public record PublicTicketView(UUID id, String code, TicketStatus status, String queueName, String counter, long position,
-                                   long estimatedWaitMinutes, Instant createdAt, Instant calledAt, boolean readOnly) {
+                                   long estimatedWaitMinutes, Instant createdAt, Instant calledAt, boolean readOnly, Instant departedAt) {
     }
 
     /** email: optional, for "bientôt votre tour" (sent only when the organization's plan has REMINDERS). */

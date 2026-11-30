@@ -126,10 +126,24 @@ class QueueModulesTest {
 
     @Test
     void simpleStatisticsForEveryPlanFullStatisticsOnPro() throws Exception {
-        take("A", null);
+        String first = take("A", null);
         take("B", null);
         mvc.perform(post("/api/queues/1/call-next").with(as(ESSENTIEL_ADMIN)));
-        mvc.perform(post("/api/queues/1/call-next").with(as(ESSENTIEL_ADMIN))); // the first is served, the second called
+        assertThat(mvc.perform(post("/api/queues/1/call-next").with(as(ESSENTIEL_ADMIN)))
+                .andReturn().getResponse().getStatus()).isEqualTo(409);
+        String departure = "/api/public/tickets/" + first + "/departure";
+        assertThat(mvc.perform(post(departure)).andReturn().getResponse().getStatus()).isEqualTo(409);
+        mvc.perform(post("/api/tickets/" + first + "/start").with(as(ESSENTIEL_ADMIN)));
+        var completed = mvc.perform(post("/api/tickets/" + first + "/served").with(as(ESSENTIEL_ADMIN)))
+                .andReturn().getResponse();
+        assertThat(completed.getStatus()).isEqualTo(200);
+        assertThat(JsonPath.<String>read(completed.getContentAsString(), "$.current.code")).isEqualTo("A-002");
+        var confirmed = mvc.perform(post(departure)).andReturn().getResponse();
+        assertThat(confirmed.getStatus()).isEqualTo(200);
+        String departedAt = JsonPath.read(confirmed.getContentAsString(), "$.departedAt");
+        assertThat(departedAt).isNotBlank();
+        String repeated = mvc.perform(post(departure)).andReturn().getResponse().getContentAsString();
+        assertThat(JsonPath.<String>read(repeated, "$.departedAt")).isEqualTo(departedAt);
         String simple = mvc.perform(get("/api/stats").param("siteId", "site-m").with(as(ESSENTIEL_ADMIN))).andReturn().getResponse().getContentAsString();
         assertThat(JsonPath.<Integer>read(simple, "$.ticketsToday")).isEqualTo(2);
         assertThat(JsonPath.<Integer>read(simple, "$.servedToday")).isEqualTo(1);
@@ -142,20 +156,23 @@ class QueueModulesTest {
 
     @Test
     void bientotVotreTourIsSentOnceOnProAndNeverOnEssentiel() throws Exception {
-        take("Un", "un@client.test");
+        String first = take("Un", "un@client.test");
         take("Deux", "deux@client.test");
         take("Trois", "trois@client.test");
         take("Quatre", "quatre@client.test");
         take("Cinq", null);
         // Essentiel: no e-mail at all
         mvc.perform(post("/api/queues/1/call-next").with(as(ESSENTIEL_ADMIN)));
-        assertThat(FakeEmails.SENT).isEmpty();
-        // Pro: the tickets now close to the counter (Deux, Trois, Quatre) are told, once
+        assertThat(FakeEmails.SENT).hasSize(1);
+        assertThat(FakeEmails.SENT.getFirst().recipient()).isEqualTo("un@client.test");
+        FakeEmails.SENT.clear();
+        mvc.perform(post("/api/tickets/" + first + "/start").with(as(ESSENTIEL_ADMIN)));
+        // Pro: finishing the first ticket calls the second and notifies those waiting behind it.
+        mvc.perform(post("/api/tickets/" + first + "/served").with(as(PRO_ADMIN)));
+        assertThat(FakeEmails.SENT).extracting(FakeEmails.Sent::recipient)
+                .containsExactlyInAnyOrder("un@client.test", "deux@client.test", "trois@client.test", "quatre@client.test");
         mvc.perform(post("/api/queues/1/call-next").with(as(PRO_ADMIN)));
-        assertThat(FakeEmails.SENT).extracting(FakeEmails.Sent::recipient).containsExactly("trois@client.test", "quatre@client.test");
-        mvc.perform(post("/api/queues/1/call-next").with(as(PRO_ADMIN)));
-        assertThat(FakeEmails.SENT).hasSize(2);
-        assertThat(FakeEmails.SENT.get(0).subject()).startsWith("Bientôt votre tour");
-        assertThat(FakeEmails.SENT.get(0).organizationId()).isEqualTo("org-m");
+        assertThat(FakeEmails.SENT).hasSize(4);
+        assertThat(FakeEmails.SENT).allMatch(message -> message.organizationId().equals("org-m"));
     }
 }

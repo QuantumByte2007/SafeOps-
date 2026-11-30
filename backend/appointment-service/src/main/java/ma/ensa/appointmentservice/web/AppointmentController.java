@@ -63,6 +63,12 @@ public class AppointmentController {
     }
 
     @Module(Module.NONE)
+    @PostMapping("/{id}/cancel")
+    public AppointmentView cancel(@PathVariable UUID id) {
+        return service.cancel(id);
+    }
+
+    @Module(Module.NONE)
     @PostMapping("/{id}/no-show")
     public AppointmentView noShow(@PathVariable UUID id) {
         return service.noShow(id);

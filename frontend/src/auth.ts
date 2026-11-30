@@ -42,6 +42,10 @@ export function login(path: string) {
   void init(undefined).then(() => keycloak.login({ redirectUri: window.location.origin + path }));
 }
 
+export function registerCitizen(path: string) {
+  void init(undefined).then(() => keycloak.register({ redirectUri: window.location.origin + path }));
+}
+
 export function logout() {
   void init(undefined).then(() => keycloak.logout({ redirectUri: window.location.origin + '/' }));
 }

@@ -14,6 +14,7 @@ import java.util.List;
 public record TenantContext(String subject, String email, String organizationId, String organizationStatus,
                             String role, List<String> siteIds, boolean readOnly, List<String> modules) {
 
+    public static final String CITIZEN = "CITIZEN";
     public static final String AGENT = "AGENT";
     public static final String MANAGER = "MANAGER";
     public static final String ORG_ADMIN = "ORG_ADMIN";
@@ -93,6 +94,13 @@ public record TenantContext(String subject, String email, String organizationId,
             return this;
         }
         if (Arrays.stream(allowed).noneMatch(role::equals)) {
+            throw new TenantAccessException(403, "FORBIDDEN");
+        }
+        return this;
+    }
+
+    public TenantContext requireCitizen() {
+        if (hasOrganization() || !CITIZEN.equals(role) || subject.isEmpty()) {
             throw new TenantAccessException(403, "FORBIDDEN");
         }
         return this;

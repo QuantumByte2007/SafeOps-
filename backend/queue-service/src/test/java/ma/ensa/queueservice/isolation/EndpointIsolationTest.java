@@ -88,8 +88,10 @@ class EndpointIsolationTest {
             entry("PUT /api/queues/{id}", t -> put("/api/queues/" + t.queue()).contentType(MediaType.APPLICATION_JSON).content(QUEUE_BODY)),
             entry("DELETE /api/queues/{id}", t -> delete("/api/queues/" + t.queue())),
             entry("GET /api/queues/{id}/counter", t -> get("/api/queues/" + t.queue() + "/counter")),
+            entry("GET /api/queues/{id}/check-in-code", t -> get("/api/queues/" + t.queue() + "/check-in-code")),
             entry("POST /api/queues/{id}/call-next", t -> post("/api/queues/" + t.queue() + "/call-next")),
             entry("PUT /api/queues/{id}/status", t -> put("/api/queues/" + t.queue() + "/status").contentType(MediaType.APPLICATION_JSON).content("{\"open\":false}")),
+            entry("POST /api/tickets/{id}/start", t -> post("/api/tickets/" + t.calledTicket() + "/start")),
             entry("POST /api/tickets/{id}/served", t -> post("/api/tickets/" + t.calledTicket() + "/served")),
             entry("POST /api/tickets/{id}/no-show", t -> post("/api/tickets/" + t.calledTicket() + "/no-show")),
             entry("GET /api/site-hours/{siteId}", t -> get("/api/site-hours/" + t.site())),
@@ -129,9 +131,12 @@ class EndpointIsolationTest {
      * organization or site id is ever sent. Covered by PublicQueueTest (real status, read-only).
      */
     static final java.util.Set<String> PUBLIC = java.util.Set.of("GET /api/public/queues/{code}", "POST /api/public/queues/{code}/tickets",
-            "GET /api/public/tickets/{id}", "POST /api/public/tickets/{id}/cancel");
+            "GET /api/public/tickets/{id}", "POST /api/public/tickets/{id}/cancel",
+            "POST /api/public/tickets/{id}/departure");
     /** platform-service only (signed SERVICE caller), see PublicQueueTest. */
-    static final java.util.Set<String> SERVICE = java.util.Set.of("POST /internal/organizations/{organizationId}/purge");
+    static final java.util.Set<String> SERVICE = java.util.Set.of("POST /internal/organizations/{organizationId}/purge", "GET /internal/booking-queue", "POST /internal/appointment-arrivals",
+            "POST /internal/tickets/queues/{code}", "GET /internal/tickets/{id}", "POST /internal/tickets/{id}/cancel",
+            "POST /internal/tickets/{id}/departure");
 
     @Test
     void everyEndpointHasAnAttackCase() {
@@ -187,6 +192,9 @@ class EndpointIsolationTest {
         for (TenantContext caller : List.of(ADMIN_A, MANAGER_A1)) {
             for (String endpoint : CASES.keySet()) {
                 resetData();
+                if (endpoint.equals("POST /api/tickets/{id}/served")) {
+                    mvc.perform(post("/api/tickets/" + A1.calledTicket() + "/start").with(signedAs(caller)));
+                }
                 MvcResult result = mvc.perform(CASES.get(endpoint).apply(A1).with(signedAs(caller))).andReturn();
                 int status = result.getResponse().getStatus();
                 if (endpoint.equals("POST /api/tickets/{id}/transfer")) {
@@ -195,6 +203,8 @@ class EndpointIsolationTest {
                 } else if (endpoint.equals("GET /api/export/full") && caller == MANAGER_A1) {
                     // the full export is the ORG_ADMIN's
                     assertThat(status).as(endpoint).isEqualTo(403);
+                } else if (endpoint.equals("POST /api/queues/{id}/call-next")) {
+                    assertThat(result.getResponse().getContentAsString()).as(endpoint).contains("COUNTER_OCCUPIED");
                 } else if (endpoint.equals("DELETE /api/queues/{id}")) {
                     // reached the queue and refused by the business rule: it has tickets
                     assertThat(result.getResponse().getContentAsString()).as(endpoint).contains("QUEUE_HAS_TICKETS");

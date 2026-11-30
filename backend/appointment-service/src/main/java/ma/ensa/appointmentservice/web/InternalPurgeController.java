@@ -36,6 +36,9 @@ public class InternalPurgeController {
     @Transactional
     public Map<String, Integer> purge(@PathVariable String organizationId) {
         TenantContext purge = new TenantContext("platform-service", "", organizationId, "", "PURGE", List.of(), false);
-        return tenants.as(purge, "", () -> Map.of("appointments", jdbc.update("DELETE FROM appointment WHERE organization_id = ?", organizationId)));
+        return tenants.as(purge, "", () -> {
+            jdbc.update("DELETE FROM email_notice_outbox WHERE organization_id = ?", organizationId);
+            return Map.of("appointments", jdbc.update("DELETE FROM appointment WHERE organization_id = ?", organizationId));
+        });
     }
 }

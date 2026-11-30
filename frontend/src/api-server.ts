@@ -21,7 +21,7 @@ import { dayOf, today as todayInCasablanca } from './clock';
 
 type ServerPlan = Omit<Plan, 'monthlyPrice'> & { monthlyPrice: number | null };
 type ServerMe = { user: Session['user']; org: Session['org'] | null; plan: ServerPlan | null; billing: Session['billing'] | null };
-type ServerQueue = { id: number; siteId: string; name: string; prefix: string; counter: string; avgServiceMinutes: number; waiting: number; estimatedWaitMinutes: number; open: boolean };
+type ServerQueue = { id: number; siteId: string; name: string; prefix: string; counter: string; avgServiceMinutes: number; waiting: number; estimatedWaitMinutes: number; open: boolean; publicCode: string };
 type ServerTicket = { id: string; code: string; status: Ticket['status']; queueId: number; queueName: string; counter: string; customerName: string | null; position: number; estimatedWaitMinutes: number; createdAt: string; calledAt: string | null };
 type ServerCounter = { queue: ServerQueue; current: ServerTicket | null; waiting: ServerTicket[] };
 type ServerAppointment = { id: string; siteId: string; queueId: number; startsAt: string; reason: string; status: Appointment['status']; createdAt: string; customerName: string | null };
@@ -40,6 +40,57 @@ const plan = (p: ServerPlan): Plan => ({ ...p, monthlyPrice: dirhams(p.monthlyPr
 
 export const plans = async () => (await http<ServerPlan[]>('GET', '/api/platform/plans', undefined, { auth: false })).map(plan);
 
+// ---------------------------------------------------------------- public queue and ticket
+
+export type LiveAppointment = {
+  id: string;
+  startsAt: string;
+  status: Appointment['status'];
+  ticketId: string | null;
+  serviceName: string | null;
+};
+export type LiveSlots = { queueName: string; available: string[] };
+
+export type LiveQueue = Pick<Queue, 'open' | 'waiting' | 'estimatedWaitMinutes'> & {
+  code: string; available: boolean; queueName: string;
+};
+export type LiveTicket = Pick<Ticket, 'id' | 'code' | 'status' | 'queueName' | 'counter' | 'position' |
+  'estimatedWaitMinutes' | 'createdAt' | 'calledAt' | 'readOnly'> & { departedAt: string | null };
+
+const publicRequest = { auth: false };
+const bookingsPath = '/api/public/appointments';
+const citizenAppointments = '/api/citizen/appointments';
+export const citizenMe = () => http<{ email: string }>('GET', '/api/citizen/me');
+export const citizenBookings = () => http<LiveAppointment[]>('GET', citizenAppointments);
+export const bookAsCitizen = (code: string, input: { startsAt: string; name: string; email: string; reason: string }) =>
+  http<LiveAppointment>('POST', citizenAppointments + '/queues/' + encodeURIComponent(code), input);
+export const cancelCitizenBooking = (id: string) =>
+  http<LiveAppointment>('POST', citizenAppointments + '/' + encodeURIComponent(id) + '/cancel');
+export const checkInCitizenBooking = (id: string, proof: string) =>
+  http<LiveAppointment>('POST', citizenAppointments + '/' + encodeURIComponent(id) + '/check-in', { proof });
+export const liveSlots = (code: string, day: string) =>
+  http<LiveSlots>('GET', bookingsPath + '/queues/' + encodeURIComponent(code) + '/slots?day=' + encodeURIComponent(day), undefined, publicRequest);
+export const bookLive = (code: string, input: { startsAt: string; name: string; email: string; reason: string }) =>
+  http<{ token: string; appointment: LiveAppointment }>('POST', bookingsPath + '/queues/' + encodeURIComponent(code), input, publicRequest);
+export const findLiveAppointment = (token: string) =>
+  http<LiveAppointment>('GET', bookingsPath + '/' + encodeURIComponent(token), undefined, publicRequest);
+export const cancelLiveAppointment = (token: string) =>
+  http<LiveAppointment>('POST', bookingsPath + '/' + encodeURIComponent(token) + '/cancel', undefined, publicRequest);
+export const checkIn = (token: string, proof: string) =>
+  http<LiveAppointment>('POST', bookingsPath + '/' + encodeURIComponent(token) + '/check-in', { proof }, publicRequest);
+export const checkInCode = (queueId: string) =>
+  http<{ proof: string }>('GET', '/api/queues/' + encodeURIComponent(queueId) + '/check-in-code');
+export const liveQueue = (code: string) =>
+  http<LiveQueue>('GET', `/api/public/queues/${encodeURIComponent(code)}`, undefined, publicRequest);
+export const takeLiveTicket = (code: string, name: string, email: string) =>
+  http<LiveTicket>('POST', `/api/public/queues/${encodeURIComponent(code)}/tickets`, { name, email }, publicRequest);
+export const liveTicket = (id: string) =>
+  http<LiveTicket>('GET', `/api/public/tickets/${encodeURIComponent(id)}`, undefined, publicRequest);
+export const cancelLiveTicket = (id: string) =>
+  http<LiveTicket>('POST', `/api/public/tickets/${encodeURIComponent(id)}/cancel`, undefined, publicRequest);
+export const confirmDeparture = (id: string) =>
+  http<LiveTicket>('POST', `/api/public/tickets/${encodeURIComponent(id)}/departure`, undefined, publicRequest);
+
 // ---------------------------------------------------------------- organization space
 
 export async function session(): Promise<Session> {
@@ -49,10 +100,14 @@ export async function session(): Promise<Session> {
 }
 
 export const sites = () => http<Site[]>('GET', '/api/platform/sites');
+export type WeeklyHours = { dayOfWeek: number; opensAt: string; closesAt: string };
+export const siteHours = (siteId: string) => http<WeeklyHours[]>('GET', '/api/site-hours/' + encodeURIComponent(siteId));
+export const saveSiteHours = (siteId: string, intervals: WeeklyHours[]) =>
+  http<WeeklyHours[]>('PUT', '/api/site-hours/' + encodeURIComponent(siteId), { intervals });
 export const createSite = (input: SiteInput) => http<Site>('POST', '/api/platform/sites', input);
 export const updateSite = (id: string, input: SiteInput) => http<Site>('PUT', `/api/platform/sites/${encodeURIComponent(id)}`, input);
 
-const queue = (q: ServerQueue): Queue => ({ ...q, id: String(q.id), publicCode: '' });
+const queue = (q: ServerQueue): Queue => ({ ...q, id: String(q.id) });
 
 export const queues = async (siteId: string) =>
   (await http<ServerQueue[]>('GET', `/api/queues?siteId=${encodeURIComponent(siteId)}`)).map(queue);
@@ -82,6 +137,7 @@ async function counterView(view: ServerCounter): Promise<Counter> {
 export const counter = async (queueId: string) => counterView(await http<ServerCounter>('GET', `/api/queues/${encodeURIComponent(queueId)}/counter`));
 export const setQueueOpen = async (queueId: string, open: boolean) => counterView(await http<ServerCounter>('PUT', `/api/queues/${encodeURIComponent(queueId)}/status`, { open }));
 export const callNext = async (queueId: string) => counterView(await http<ServerCounter>('POST', `/api/queues/${encodeURIComponent(queueId)}/call-next`));
+export const startService = async (ticketId: string) => counterView(await http<ServerCounter>('POST', '/api/tickets/' + encodeURIComponent(ticketId) + '/start'));
 export const served = async (ticketId: string) => counterView(await http<ServerCounter>('POST', `/api/tickets/${encodeURIComponent(ticketId)}/served`));
 export const noShow = async (ticketId: string) => counterView(await http<ServerCounter>('POST', `/api/tickets/${encodeURIComponent(ticketId)}/no-show`));
 

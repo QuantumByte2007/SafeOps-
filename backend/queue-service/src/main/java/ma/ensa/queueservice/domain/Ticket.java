@@ -11,6 +11,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 @Entity
@@ -23,6 +24,9 @@ public class Ticket {
 
     @Id
     private UUID id;
+
+    @Column(name = "appointment_id")
+    private UUID appointmentId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     private ServiceQueue queue;
@@ -48,7 +52,9 @@ public class Ticket {
 
     private Instant createdAt;
     private Instant calledAt;
+    private Instant serviceStartedAt;
     private Instant closedAt;
+    private Instant departedAt;
 
     protected Ticket() {
     }
@@ -67,7 +73,7 @@ public class Ticket {
     }
 
     public boolean isActive() {
-        return status == TicketStatus.WAITING || status == TicketStatus.CALLED;
+        return status == TicketStatus.WAITING || status == TicketStatus.CALLED || status == TicketStatus.IN_SERVICE;
     }
 
     /** Moves to another queue (TICKET_TRANSFER module): last in line there, with that queue's next number. */
@@ -84,6 +90,10 @@ public class Ticket {
         this.status = TicketStatus.WAITING;
         this.calledAt = null;
         this.soonNotified = false;
+    }
+
+    void linkAppointment(UUID appointmentId) {
+        this.appointmentId = appointmentId;
     }
 
     public void setCustomerEmail(String email) {
@@ -104,14 +114,28 @@ public class Ticket {
         closedAt = Instant.now();
     }
 
+    public void startService() {
+        moveTo(TicketStatus.CALLED, TicketStatus.IN_SERVICE);
+        serviceStartedAt = Instant.now();
+    }
+
     public void serve() {
-        moveTo(TicketStatus.CALLED, TicketStatus.SERVED);
+        moveTo(TicketStatus.IN_SERVICE, TicketStatus.SERVED);
         closedAt = Instant.now();
     }
 
     public void noShow() {
         moveTo(TicketStatus.CALLED, TicketStatus.NO_SHOW);
         closedAt = Instant.now();
+    }
+
+    public void confirmDeparture() {
+        if (status != TicketStatus.SERVED) {
+            throw new TicketTransitionException(code, status, TicketStatus.SERVED);
+        }
+        if (departedAt == null) {
+            departedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        }
     }
 
     private void moveTo(TicketStatus required, TicketStatus next) {
@@ -131,6 +155,8 @@ public class Ticket {
     public TicketStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getCalledAt() { return calledAt; }
+    public Instant getServiceStartedAt() { return serviceStartedAt; }
+    public Instant getDepartedAt() { return departedAt; }
     public Instant getClosedAt() { return closedAt; }
     public String getCustomerEmail() { return customerEmail; }
     public boolean isSoonNotified() { return soonNotified; }

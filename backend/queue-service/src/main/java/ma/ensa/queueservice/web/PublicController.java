@@ -52,6 +52,12 @@ public class PublicController {
     }
 
     @Module(Module.NONE)
+    @PostMapping("/tickets/{id}/departure")
+    public PublicTicketView confirmDeparture(@PathVariable UUID id) {
+        return service.confirmDeparture(id);
+    }
+
+    @Module(Module.NONE)
     @PostMapping("/tickets/{id}/cancel")
     public PublicTicketView cancel(@PathVariable UUID id) {
         return service.cancel(id);

@@ -8,7 +8,9 @@ import ma.ensa.queueservice.web.Views.ScheduleRequest;
 import ma.ensa.queueservice.web.Views.TicketView;
 import ma.ensa.queueservice.web.Views.WeeklyHoursRequest;
 import ma.ensa.queueservice.web.Views.WeeklyHoursView;
+import ma.ensa.tiko.context.OrganizationEmailNotice;
 import ma.ensa.tiko.context.TenantAccessException;
+import org.springframework.context.ApplicationEventPublisher;
 import ma.ensa.tiko.context.TenantContext;
 import ma.ensa.tiko.context.TenantContextHolder;
 import org.springframework.http.HttpStatus;
@@ -36,20 +38,26 @@ import static ma.ensa.tiko.context.TenantContext.ORG_ADMIN;
 @Service
 @Transactional
 public class QueueService {
+    static final List<TicketStatus> OCCUPIED = List.of(TicketStatus.CALLED, TicketStatus.IN_SERVICE);
 
     private final EstablishmentRepository sites;
     private final ServiceQueueRepository queues;
     private final TicketRepository tickets;
     private final WeeklyHoursRepository hours;
+    private final CheckInProof checkInProof;
+    private final ApplicationEventPublisher events;
     // after the line moved: "bientôt votre tour" (QueueFeatures depends on this class, hence the provider)
     private final org.springframework.beans.factory.ObjectProvider<QueueFeatures> soon;
 
     public QueueService(EstablishmentRepository sites, ServiceQueueRepository queues,
-                        TicketRepository tickets, WeeklyHoursRepository hours, org.springframework.beans.factory.ObjectProvider<QueueFeatures> soon) {
+                        TicketRepository tickets, WeeklyHoursRepository hours, CheckInProof checkInProof, ApplicationEventPublisher events,
+                        org.springframework.beans.factory.ObjectProvider<QueueFeatures> soon) {
         this.sites = sites;
         this.queues = queues;
         this.tickets = tickets;
         this.hours = hours;
+        this.checkInProof = checkInProof;
+        this.events = events;
         this.soon = soon;
     }
 
@@ -101,18 +109,36 @@ public class QueueService {
         return counterView(queues.findById(queueId).orElseThrow(QueueService::notFound));
     }
 
-    /** Closes whoever is at the counter as served, then calls the next waiting ticket. */
+    @Transactional(readOnly = true)
+    public String checkInCode(Long id) {
+        staff();
+        ServiceQueue queue = queues.findById(id).orElseThrow(QueueService::notFound);
+        return checkInProof.issue(queue.getId(), java.time.Instant.now());
+    }
+
+    /** Calls the next waiting ticket when the counter is free. */
     public CounterView callNext(Long queueId) {
         staff();
         ServiceQueue queue = lockedQueue(queueId);
         if (!queue.isOpen()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "QUEUE_CLOSED");
         }
-        tickets.findByQueueIdAndStatusOrderByNumberAsc(queueId, TicketStatus.CALLED).forEach(Ticket::serve);
-        tickets.findFirstByQueueIdAndStatusOrderByNumberAsc(queueId, TicketStatus.WAITING).ifPresent(Ticket::call);
+        if (!tickets.findByQueueIdAndStatusInOrderByNumberAsc(queueId, OCCUPIED).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "COUNTER_OCCUPIED");
+        }
+        callWaitingTicket(queue);
+        return counterView(queue);
+    }
+
+    private void callWaitingTicket(ServiceQueue queue) {
+        tickets.findFirstForUpdateByQueueIdAndStatusOrderByNumberAsc(queue.getId(), TicketStatus.WAITING)
+                .ifPresent(ticket -> {
+                    ticket.call();
+                    notifyCustomer(ticket, "Tiko : c'est votre tour",
+                            "Présentez le ticket " + ticket.getCode() + " au guichet " + queue.getCounter() + ".");
+                });
         tickets.flush();
         soon.ifAvailable(features -> features.notifySoon(queue));
-        return counterView(queue);
     }
 
     public CounterView setOpen(Long queueId, boolean open) {
@@ -122,18 +148,39 @@ public class QueueService {
         return counterView(queue);
     }
 
+    public CounterView startService(UUID ticketId) {
+        staff();
+        Ticket ticket = tickets.findByIdForUpdate(ticketId).orElseThrow(QueueService::notFound);
+        ticket.startService();
+        return counterView(ticket.getQueue());
+    }
+
     public CounterView serve(UUID ticketId) {
         staff();
-        Ticket ticket = tickets.findById(ticketId).orElseThrow(QueueService::notFound);
+        Long queueId = tickets.findQueueId(ticketId).orElseThrow(QueueService::notFound);
+        ServiceQueue queue = lockedQueue(queueId);
+        Ticket ticket = tickets.findByIdForUpdate(ticketId).orElseThrow(QueueService::notFound);
+        if (!queueId.equals(ticket.getQueue().getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "TICKET_MOVED");
+        }
         ticket.serve();
-        return counterView(ticket.getQueue());
+        notifyCustomer(ticket, "Tiko : prestation terminée", "La prestation du ticket " + ticket.getCode() + " est terminée.");
+        if (queue.isOpen()) {
+            callWaitingTicket(queue);
+        }
+        return counterView(queue);
     }
 
     public CounterView noShow(UUID ticketId) {
         staff();
-        Ticket ticket = tickets.findById(ticketId).orElseThrow(QueueService::notFound);
+        Ticket ticket = tickets.findByIdForUpdate(ticketId).orElseThrow(QueueService::notFound);
         ticket.noShow();
         return counterView(ticket.getQueue());
+    }
+
+    private void notifyCustomer(Ticket ticket, String subject, String body) {
+        if (ticket.getCustomerEmail() == null) return;
+        events.publishEvent(new OrganizationEmailNotice(ticket.getOrganizationId(), ticket.getCustomerEmail(), subject, body));
     }
 
     // ---------------------------------------------------------------- weekly hours of a site
@@ -193,7 +240,7 @@ public class QueueService {
     }
 
     private CounterView counterView(ServiceQueue queue) {
-        List<Ticket> called = tickets.findByQueueIdAndStatusOrderByNumberAsc(queue.getId(), TicketStatus.CALLED);
+        List<Ticket> called = tickets.findByQueueIdAndStatusInOrderByNumberAsc(queue.getId(), OCCUPIED);
         TicketView current = called.isEmpty() ? null : toView(called.get(called.size() - 1));
         List<TicketView> waiting = tickets.findByQueueIdAndStatusOrderByNumberAsc(queue.getId(), TicketStatus.WAITING)
                 .stream().map(this::toView).toList();

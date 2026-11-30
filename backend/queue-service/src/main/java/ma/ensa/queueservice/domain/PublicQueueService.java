@@ -1,8 +1,12 @@
 package ma.ensa.queueservice.domain;
 
+import ma.ensa.queueservice.web.InternalBookingQueueController.Arrival;
+import ma.ensa.queueservice.web.Views.BookingQueue;
 import ma.ensa.queueservice.web.Views.PublicQueueView;
+import ma.ensa.queueservice.web.Views.WeeklyHoursView;
 import ma.ensa.queueservice.web.Views.PublicTicketView;
 import ma.ensa.tiko.context.OrganizationStanding;
+import ma.ensa.tiko.context.WaitEstimateRequest;
 import ma.ensa.tiko.context.TenantContext;
 import ma.ensa.tiko.context.TenantDatabase;
 import org.springframework.http.HttpStatus;
@@ -10,6 +14,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -32,12 +37,18 @@ public class PublicQueueService {
 
     private final ServiceQueueRepository queues;
     private final TicketRepository tickets;
+    private final WeeklyHoursRepository hours;
+    private final CheckInProof checkInProof;
+    private final WaitEstimationClient estimates;
     private final TenantDatabase tenants;
     private final OrganizationStanding.Source standing;
 
-    public PublicQueueService(ServiceQueueRepository queues, TicketRepository tickets, TenantDatabase tenants, OrganizationStanding.Source standing) {
+    public PublicQueueService(ServiceQueueRepository queues, TicketRepository tickets, WeeklyHoursRepository hours, CheckInProof checkInProof, WaitEstimationClient estimates, TenantDatabase tenants, OrganizationStanding.Source standing) {
         this.queues = queues;
         this.tickets = tickets;
+        this.hours = hours;
+        this.checkInProof = checkInProof;
+        this.estimates = estimates;
         this.tenants = tenants;
         this.standing = standing;
     }
@@ -51,9 +62,42 @@ public class PublicQueueService {
     public PublicQueueView queue(String code) {
         ServiceQueue q = byCode(code);
         boolean available = acceptsNewWork(q.getOrganizationId(), q.getSiteId());
-        long waiting = tenants.as(inside(q.getOrganizationId(), q.getSiteId()), "",
-                () -> tickets.countByQueueIdAndStatus(q.getId(), TicketStatus.WAITING));
-        return new PublicQueueView(code, available, q.getName(), available && q.isOpen(), waiting, waiting * q.getAvgServiceMinutes());
+        return tenants.as(inside(q.getOrganizationId(), q.getSiteId()), "", () -> {
+            long waiting = tickets.countByQueueIdAndStatus(q.getId(), TicketStatus.WAITING);
+            return new PublicQueueView(code, available, q.getName(), available && q.isOpen(), waiting, estimate(q, waiting));
+        });
+    }
+
+    @Transactional(readOnly = true)
+    public BookingQueue bookingQueue(String code) {
+        ServiceQueue queue = byCode(code);
+        if (!acceptsNewWork(queue.getOrganizationId(), queue.getSiteId())) {
+            throw unavailable();
+        }
+        return tenants.as(inside(queue.getOrganizationId(), queue.getSiteId()), "", () ->
+                new BookingQueue(queue.getId(), queue.getOrganizationId(), queue.getSiteId(), queue.getName(),
+                        hours.findBySiteIdOrderByDayOfWeekAscOpensAtAsc(queue.getSiteId()).stream()
+                                .map(h -> new WeeklyHoursView(h.getDayOfWeek(), h.getOpensAt().toString(), h.getClosesAt().toString()))
+                                .toList()));
+    }
+
+    public UUID takeForAppointment(Arrival request) {
+        return tenants.as(inside(request.organizationId(), request.siteId()), "", () -> {
+            ServiceQueue queue = queues.findByIdForUpdate(request.queueId()).orElseThrow(PublicQueueService::notFound);
+            var existing = tickets.findByAppointmentId(request.appointmentId());
+            if (existing.isPresent()) return existing.get().getId();
+            if (!checkInProof.valid(queue.getId(), request.proof(), Instant.now())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "INVALID_CHECK_IN_CODE");
+            }
+            if (!queue.isOpen()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "QUEUE_CLOSED");
+            }
+            if (!acceptsNewWork(queue.getOrganizationId(), queue.getSiteId())) throw unavailable();
+            Ticket ticket = new Ticket(queue, queue.nextNumber(), request.name());
+            ticket.setCustomerEmail(request.email());
+            ticket.linkAppointment(request.appointmentId());
+            return tickets.saveAndFlush(ticket).getId();
+        });
     }
 
     public PublicTicketView take(String code, String name) {
@@ -89,13 +133,26 @@ public class PublicQueueService {
 
     /** Existing tickets of an organization that cannot work are read-only: no cancellation either. */
     public PublicTicketView cancel(UUID id) {
-        Ticket found = byId(id);
+        TicketRepository.TicketLocation found = location(id);
         if (!acceptsNewWork(found.getOrganizationId(), found.getSiteId())) {
             throw unavailable();
         }
         return tenants.as(inside(found.getOrganizationId(), found.getSiteId()), "", () -> {
-            Ticket ticket = tickets.findById(id).orElseThrow(PublicQueueService::notFound);
+            Ticket ticket = tickets.findByIdForUpdate(id).orElseThrow(PublicQueueService::notFound);
             ticket.cancel();
+            tickets.flush();
+            return view(ticket, false);
+        });
+    }
+
+    public PublicTicketView confirmDeparture(UUID id) {
+        TicketRepository.TicketLocation found = location(id);
+        if (!acceptsNewWork(found.getOrganizationId(), found.getSiteId())) {
+            throw unavailable();
+        }
+        return tenants.as(inside(found.getOrganizationId(), found.getSiteId()), "", () -> {
+            Ticket ticket = tickets.findByIdForUpdate(id).orElseThrow(PublicQueueService::notFound);
+            ticket.confirmDeparture();
             tickets.flush();
             return view(ticket, false);
         });
@@ -126,6 +183,11 @@ public class PublicQueueService {
         return tenants.as(CUSTOMER, code, () -> queues.findByPublicCode(code).orElseThrow(PublicQueueService::notFound));
     }
 
+    private TicketRepository.TicketLocation location(UUID id) {
+        return tenants.as(CUSTOMER, id.toString(), () -> tickets.findLocationById(id)
+                .orElseThrow(PublicQueueService::notFound));
+    }
+
     private Ticket byId(UUID id) {
         return tenants.as(CUSTOMER, id.toString(), () -> tickets.findById(id).orElseThrow(PublicQueueService::notFound));
     }
@@ -135,7 +197,14 @@ public class PublicQueueService {
         long position = t.getStatus() == TicketStatus.WAITING
                 ? tickets.countByQueueIdAndStatusAndNumberLessThan(q.getId(), TicketStatus.WAITING, t.getNumber()) + 1 : 0;
         return new PublicTicketView(t.getId(), t.getCode(), t.getStatus(), q.getName(), q.getCounter(), position,
-                position * q.getAvgServiceMinutes(), t.getCreatedAt(), t.getCalledAt(), readOnly);
+                position == 0 ? 0 : estimate(q, position - 1), t.getCreatedAt(), t.getCalledAt(), readOnly, t.getDepartedAt());
+    }
+
+    private long estimate(ServiceQueue queue, long ahead) {
+        Instant calledAt = tickets.findByQueueIdAndStatusInOrderByNumberAsc(queue.getId(), QueueService.OCCUPIED).stream()
+                .findFirst().map(ticket -> ticket.getServiceStartedAt() == null ? ticket.getCalledAt() : ticket.getServiceStartedAt())
+                .orElse(null);
+        return estimates.estimate(new WaitEstimateRequest(ahead, queue.getAvgServiceMinutes(), calledAt, Instant.now()));
     }
 
     /** The one answer a customer gets when the organization cannot take them: no reason given. */

@@ -42,6 +42,8 @@ class GatewayRoutesTest {
             "/api/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/served",
             "/api/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/no-show",
             "/api/site-hours/0f8fad5b-d9cb-469f-a165-70867728950e",
+            "/api/citizen/me",
+            "/api/citizen/appointments",
             "/api/appointments",
             "/api/appointments/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/complete",
             // step 2C: plan modules and exports
@@ -105,7 +107,7 @@ class GatewayRoutesTest {
             publicPaths.add(properties.getProperty("provider.jwt.public-paths[" + i + "]"));
         }
         assertEquals(List.of("/actuator/**", "/auth/keys", "/api/platform/plans", "/api/platform/signup", "/api/platform/signup/**",
-                "/api/platform/webhooks/**", "/api/platform/payments/fake/**", "/api/public/queues/**", "/api/public/tickets/**"), publicPaths);
+                "/api/platform/webhooks/**", "/api/platform/payments/fake/**", "/api/public/queues/**", "/api/public/tickets/**", "/api/public/appointments/**"), publicPaths);
     }
 
     @Test
@@ -121,14 +123,15 @@ class GatewayRoutesTest {
 
     @Test
     void routesGoToTheExpectedServices() {
-        assertEquals(Set.of("appointment-service", "platform-service", "queue-tickets", "queue-queues", "queue-site-hours", "queue-public", "queue-stats"),
+        assertEquals(Set.of("appointment-service", "organization-service", "queue-tickets", "queue-queues", "queue-site-hours", "queue-public", "queue-stats", "user-service", "ticket-service"),
                 uriByRoute.keySet());
         assertTrue(uriByRoute.get("appointment-service").contains("APPOINTMENT_SERVICE_URL"));
-        assertTrue(uriByRoute.get("platform-service").contains("PLATFORM_SERVICE_URL"));
+        assertTrue(uriByRoute.get("organization-service").contains("PLATFORM_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-tickets").contains("QUEUE_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-queues").contains("QUEUE_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-site-hours").contains("QUEUE_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-public").contains("QUEUE_SERVICE_URL"));
+        assertTrue(uriByRoute.get("ticket-service").contains("TICKET_SERVICE_URL"));
         assertTrue(uriByRoute.get("queue-stats").contains("QUEUE_SERVICE_URL"));
     }
 
@@ -151,16 +154,23 @@ class GatewayRoutesTest {
     @Test
     void basePathsHaveTheirOwnPatterns() {
         assertEquals(Set.of("/api/queues", "/api/queues/**"), Set.copyOf(patternsByRoute.get("queue-queues")));
-        assertEquals(Set.of("/api/appointments", "/api/appointments/**"), Set.copyOf(patternsByRoute.get("appointment-service")));
-        assertEquals(Set.of("/api/platform/**"), Set.copyOf(patternsByRoute.get("platform-service")));
+        assertEquals(Set.of("/api/appointments", "/api/appointments/**", "/api/public/appointments/**", "/api/citizen/appointments/**"), Set.copyOf(patternsByRoute.get("appointment-service")));
+        assertEquals(Set.of("/api/platform/**"), Set.copyOf(patternsByRoute.get("organization-service")));
+    }
+
+    @Test
+    void onlyTheTicketServiceOwnsPublicTicketRoutes() {
+        for (String path : List.of("/api/public/queues/qr-a/tickets", "/api/public/tickets/id",
+                "/api/public/tickets/id/cancel", "/api/public/tickets/id/departure")) {
+            assertEquals(List.of("ticket-service"), patternsByRoute.entrySet().stream()
+                    .filter(route -> route.getValue().stream().anyMatch(pattern -> matches(pattern, path)))
+                    .map(Map.Entry::getKey).toList());
+        }
     }
 
     private static boolean matches(String pattern, String path) {
-        if (pattern.endsWith("/**")) {
-            String prefix = pattern.substring(0, pattern.length() - 3);
-            return path.equals(prefix) || path.startsWith(prefix + "/");
-        }
-        return pattern.equals(path);
+        return new org.springframework.web.util.pattern.PathPatternParser().parse(pattern)
+                .matches(org.springframework.http.server.PathContainer.parsePath(path));
     }
 
     private static List<String> allPatterns() {

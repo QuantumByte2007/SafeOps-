@@ -70,15 +70,19 @@ public class QueueFeatures {
 
     public CounterView transfer(UUID ticketId, Long toQueueId) {
         TenantContextHolder.require().requireRole(AGENT, MANAGER, ORG_ADMIN);
-        Ticket ticket = tickets.findById(ticketId).orElseThrow(QueueFeatures::notFound);
-        ServiceQueue from = ticket.getQueue();
-        if (from.getId().equals(toQueueId)) {
+        Long fromId = tickets.findQueueId(ticketId).orElseThrow(QueueFeatures::notFound);
+        if (fromId.equals(toQueueId)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID");
         }
         // the target must be visible to the caller (row-level security: their organization and sites)
         ServiceQueue target = queues.findByIdForUpdate(toQueueId).orElseThrow(QueueFeatures::notFound);
         if (!target.isOpen()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "QUEUE_CLOSED");
+        }
+        Ticket ticket = tickets.findByIdForUpdate(ticketId).orElseThrow(QueueFeatures::notFound);
+        ServiceQueue from = ticket.getQueue();
+        if (!fromId.equals(from.getId())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "TICKET_MOVED");
         }
         ticket.transferTo(target, target.nextNumber());
         tickets.flush();

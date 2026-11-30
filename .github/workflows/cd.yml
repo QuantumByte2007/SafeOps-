@@ -35,9 +35,9 @@ jobs:
           - image: api-gateway
             context: backend
             file: backend/api-gateway/Dockerfile
-          - image: platform-service
+          - image: organization-service
             context: backend
-            file: backend/platform-service/Dockerfile
+            file: backend/organization-service/Dockerfile
           - image: queue-service
             context: backend
             file: backend/queue-service/Dockerfile

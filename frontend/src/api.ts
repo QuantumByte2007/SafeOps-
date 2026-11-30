@@ -83,7 +83,9 @@ export type Queue = {
 };
 export type QueueInput = Pick<Queue, 'name' | 'prefix' | 'counter' | 'avgServiceMinutes'>;
 
-export type TicketStatus = 'WAITING' | 'CALLED' | 'SERVED' | 'NO_SHOW' | 'CANCELLED';
+export type { LiveAppointment, LiveQueue, LiveTicket, WeeklyHours } from './api-server';
+
+export type TicketStatus = 'WAITING' | 'CALLED' | 'IN_SERVICE' | 'SERVED' | 'NO_SHOW' | 'CANCELLED';
 export type Ticket = {
   id: string; code: string; status: TicketStatus; queueId: string; queueName: string; counter: string;
   siteId: string; siteName: string; shortName: string; color: string; tint: string; orgType: OrgType;
@@ -210,7 +212,7 @@ export type Scenario = { plan: PlanCode; status: OrgStatus; suspensionReason: Su
 /** Same shape the real server will use: an HTTP status and a stable code the screens translate. */
 export const ERROR_CODES = [
   'MODULE_LOCKED', 'PLAN_LIMIT', 'ORG_SUSPENDED', 'ORG_NOT_ACTIVE', 'FORBIDDEN', 'NOT_FOUND',
-  'SERVICE_UNAVAILABLE', 'LAST_ADMIN', 'PLAN_CHANGE_BLOCKED', 'APPOINTMENT_LIMIT', 'QUEUE_CLOSED',
+  'SERVICE_UNAVAILABLE', 'LAST_ADMIN', 'PLAN_CHANGE_BLOCKED', 'APPOINTMENT_LIMIT', 'QUEUE_CLOSED', 'COUNTER_OCCUPIED', 'SLOT_UNAVAILABLE', 'CHECK_IN_WINDOW', 'CHECK_IN_REFUSED',
   'SLOT_TAKEN', 'INVALID', 'READ_ONLY', 'TRANSITION_REFUSED',
   // sent by the real backend
   'UNAUTHENTICATED', 'NO_ORGANIZATION', 'PLATFORM_UNAVAILABLE', 'EMAIL_TAKEN', 'WEAK_PASSWORD', 'EMAIL_NOT_VERIFIED',
@@ -274,6 +276,8 @@ export const api = {
   dashboard: server.dashboard,
   sites: server.sites,
   createSite: server.createSite,
+  siteHours: server.siteHours,
+  saveSiteHours: server.saveSiteHours,
   updateSite: server.updateSite,
   queues: server.queues,
   createQueue: server.createQueue,
@@ -282,6 +286,7 @@ export const api = {
   counter: server.counter,
   setQueueOpen: server.setQueueOpen,
   callNext: server.callNext,
+  startService: server.startService,
   served: server.served,
   noShow: server.noShow,
   siteAppointments: server.siteAppointments,
@@ -314,6 +319,23 @@ export const api = {
   downgradeChoice: server.downgradeChoice,
   confirmChoice: server.confirmChoice,
   payNow: server.payNow,
+
+  citizenMe: server.citizenMe,
+  citizenBookings: server.citizenBookings,
+  bookAsCitizen: server.bookAsCitizen,
+  cancelCitizenBooking: server.cancelCitizenBooking,
+  checkInCitizenBooking: server.checkInCitizenBooking,
+  liveSlots: server.liveSlots,
+  bookLive: server.bookLive,
+  findLiveAppointment: server.findLiveAppointment,
+  cancelLiveAppointment: server.cancelLiveAppointment,
+  checkIn: server.checkIn,
+  checkInCode: server.checkInCode,
+  liveQueue: server.liveQueue,
+  takeLiveTicket: server.takeLiveTicket,
+  liveTicket: server.liveTicket,
+  cancelLiveTicket: server.cancelLiveTicket,
+  confirmDeparture: server.confirmDeparture,
 
   // public customer pages: reached by QR code or link, no account - PROTOTYPE store (step 2B)
   publicQueue: (code: string) => memory.call(() => memory.publicQueue(code)),

@@ -76,6 +76,7 @@ class AppointmentIsolationTest {
             entry("POST /api/appointments", t -> post("/api/appointments").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                     .content("{\"siteId\":\"" + t.site() + "\",\"queueId\":1,\"startsAt\":\"2030-01-07T09:00:00Z\",\"reason\":\"Visite\",\"customerName\":\"Nadia\"}")),
             entry("POST /api/appointments/{id}/complete", t -> post("/api/appointments/" + t.booked() + "/complete")),
+            entry("POST /api/appointments/{id}/cancel", t -> post("/api/appointments/" + t.booked() + "/cancel")),
             entry("POST /api/appointments/{id}/no-show", t -> post("/api/appointments/" + t.booked() + "/no-show")));
 
     @Autowired
@@ -103,7 +104,45 @@ class AppointmentIsolationTest {
         java.util.Set<String> classified = new java.util.TreeSet<>(CASES.keySet());
         // platform-service only (signed SERVICE caller), see AppointmentStandingTest
         classified.add("POST /internal/organizations/{organizationId}/purge");
+        classified.addAll(List.of("GET /api/public/appointments/queues/{code}/slots",
+                "POST /api/public/appointments/queues/{code}", "GET /api/public/appointments/{token}",
+                "POST /api/public/appointments/{token}/cancel", "POST /api/public/appointments/{token}/check-in"));
+        classified.addAll(List.of("GET /api/citizen/appointments",
+                "POST /api/citizen/appointments/queues/{code}", "POST /api/citizen/appointments/{id}/cancel",
+                "POST /api/citizen/appointments/{id}/check-in"));
         assertThat(endpoints()).containsExactlyInAnyOrderElementsOf(classified);
+    }
+
+    @Test
+    void aStaffAppointmentIdDoesNotGrantPublicAccess() throws Exception {
+        for (Target target : List.of(A1, A2, B1)) {
+            String path = "/api/public/appointments/" + target.booked();
+            assertThat(mvc.perform(get(path)).andReturn().getResponse().getStatus()).isEqualTo(404);
+            assertThat(mvc.perform(post(path + "/cancel")).andReturn().getResponse().getStatus()).isEqualTo(404);
+            assertThat(mvc.perform(post(path + "/check-in").contentType("application/json")
+                    .content("{\"proof\":\"untrusted\"}")).andReturn().getResponse().getStatus()).isEqualTo(404);
+        }
+    }
+
+    @Test
+    void aCitizenCannotManageAnAppointmentUsingItsInternalIdAlone() throws Exception {
+        try (Connection c = AppointmentTestDatabase.superuser(URL);
+             var owner = c.prepareStatement("UPDATE appointment SET owner_subject = ? WHERE id = ?")) {
+            owner.setString(1, "appointment-owner");
+            owner.setObject(2, A1.booked());
+            owner.executeUpdate();
+        }
+        TenantContext citizen = new TenantContext("other-citizen", "", "", "", TenantContext.CITIZEN, List.of(), false);
+        TenantContext owner = new TenantContext("appointment-owner", "", "", "", TenantContext.CITIZEN, List.of(), false);
+        String path = "/api/citizen/appointments";
+        var ownBookings = mvc.perform(get(path).with(signedAs(owner))).andReturn().getResponse();
+        assertThat(ownBookings.getStatus()).isEqualTo(200);
+        assertThat(ownBookings.getContentAsString()).contains(A1.booked().toString()).doesNotContain(B1.booked().toString());
+        assertThat(mvc.perform(get(path)).andReturn().getResponse().getStatus()).isEqualTo(401);
+        assertThat(mvc.perform(get(path).with(signedAs(citizen))).andReturn().getResponse().getContentAsString())
+                .isEqualTo("[]");
+        assertThat(mvc.perform(post(path + "/" + A1.booked() + "/cancel").with(signedAs(citizen)))
+                .andReturn().getResponse().getStatus()).isEqualTo(404);
     }
 
     @Test

@@ -51,10 +51,14 @@ jobs:
         service:
           - api-gateway
           - appointment-service
+          - notification-service
+          - estimation-service
+          - user-service
+          - ticket-service
           - config-service
           - eureka-server
           - onboarding-service
-          - platform-service
+          - organization-service
           - queue-service
     steps:
       - uses: actions/checkout@v4

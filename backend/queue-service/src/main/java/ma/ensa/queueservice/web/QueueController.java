@@ -73,6 +73,12 @@ public class QueueController {
     }
 
     @Module(Module.NONE)
+    @GetMapping("/queues/{id}/check-in-code")
+    public java.util.Map<String, String> checkInCode(@PathVariable Long id) {
+        return java.util.Map.of("proof", service.checkInCode(id));
+    }
+
+    @Module(Module.NONE)
     @PostMapping("/queues/{id}/call-next")
     public CounterView callNext(@PathVariable Long id) {
         return service.callNext(id);
@@ -82,6 +88,12 @@ public class QueueController {
     @PutMapping("/queues/{id}/status")
     public CounterView setStatus(@PathVariable Long id, @Valid @RequestBody QueueStatusRequest request) {
         return service.setOpen(id, request.open());
+    }
+
+    @Module(Module.NONE)
+    @PostMapping("/tickets/{id}/start")
+    public CounterView startService(@PathVariable UUID id) {
+        return service.startService(id);
     }
 
     @Module(Module.NONE)

@@ -1,5 +1,6 @@
 import type { FormEvent, ReactNode } from 'react';
 import { Link } from 'wouter';
+import { QRCodeSVG } from 'qrcode.react';
 import { Activity, CircleHelp, Lock, X } from 'lucide-react';
 import type { ModuleCode, Plan, PlanCode } from '../api';
 import { errorText, useT, type TKey } from '../i18n';
@@ -96,15 +97,9 @@ export function Modal({ eyebrow, title, onClose, onSubmit, submitLabel, busy, er
   );
 }
 
-/** Stand-in for a real QR code (a library will draw it): a stable pattern made from the code. */
-export function QrPlaceholder({ code, size = 88 }: { code: string; size?: number }) {
-  const cells = 11;
-  let seed = [...code].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
-  const next = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed % 3 === 0; };
-  const corner = (x: number, y: number) => (x < 3 && y < 3) || (x > cells - 4 && y < 3) || (x < 3 && y > cells - 4);
-  const squares: ReactNode[] = [];
-  for (let y = 0; y < cells; y++) for (let x = 0; x < cells; x++) if (corner(x, y) || next()) squares.push(<rect key={`${x}-${y}`} x={x} y={y} width="1" height="1" />);
-  return <svg className="qr-box" viewBox={`-1 -1 ${cells + 2} ${cells + 2}`} width={size} height={size} aria-hidden="true">{squares}</svg>;
+export function QueueQrCode({ code, size = 88 }: { code: string; size?: number }) {
+  const url = new URL('/queue/' + encodeURIComponent(code), window.location.origin);
+  return <QRCodeSVG className="qr-box" value={url.href} size={size} marginSize={4} aria-hidden="true" />;
 }
 
 export function downloadText(filename: string, text: string) {

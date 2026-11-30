@@ -100,6 +100,20 @@ class GatewayContextFilterTest {
     }
 
     @Test
+    void aCitizenRequestSignsOnlyTheVerifiedIdentity() throws Exception {
+        when(tokens.authenticate("good")).thenReturn(USER);
+        platformDown = true;
+        Forwarded forwarded = call("GET", "/api/citizen/me", "good");
+        assertThat(forwarded.status()).isEqualTo(200);
+        TenantContext citizen = signer.verify(forwarded.downstream()::getHeader, "GET", "/api/citizen/me");
+        assertThat(citizen.subject()).isEqualTo(USER.subject());
+        assertThat(citizen.role()).isEqualTo(TenantContext.CITIZEN);
+        assertThat(citizen.organizationId()).isEmpty();
+        assertThat(citizen.siteIds()).isEmpty();
+        assertThat(citizen.modules()).isEmpty();
+    }
+
+    @Test
     void aPublicPathForwardsNoContextAtAll() throws Exception {
         Forwarded forwarded = call("POST", "/api/platform/signup", null);
         assertThat(forwarded.downstream()).isNotNull();

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Brings Keycloak to the state the Tiko stack expects, from nothing, every time.
 #
-#   realm "tiko"           self-registration OFF: accounts are created by platform-service only
+#   realm "tiko"           citizen self-registration; staff membership is managed by the organization
 #                          (signup, staff invitations). No realm role, no group, no test user:
 #                          organizations, roles and sites live in the platform database.
 #   client "frontend"      public, Authorization Code + PKCE (S256) only - used by keycloak-js
@@ -51,10 +51,14 @@ login() {
 # ------------------------------------------------------------------ login (waits for Keycloak)
 for attempt in $(seq 1 60); do
   if "$KCADM" config credentials --config "$KC_CONFIG" --server "$KC_URL" --realm master \
-       --user "$KC_ADMIN" --password "$KC_ADMIN_PASSWORD" >/dev/null 2>&1; then
+       --user "$KC_ADMIN" --password "$KC_ADMIN_PASSWORD" >"$TMP/admin-login.log" 2>&1; then
     break
   fi
-  [ "$attempt" = 60 ] && { log "Keycloak not reachable at $KC_URL"; exit 1; }
+  if grep -Eiq 'invalid_grant|invalid user credentials|account is not fully set up' "$TMP/admin-login.log"; then
+    log "Keycloak rejected the admin login. Check the existing master account and KC_ADMIN / KC_ADMIN_PASSWORD in .env."
+    exit 1
+  fi
+  [ "$attempt" = 60 ] && { log "Could not authenticate to Keycloak at $KC_URL after $attempt attempts"; exit 1; }
   log "waiting for Keycloak ($attempt)..."
   sleep 3
 done
@@ -105,12 +109,12 @@ if ! kc get "realms/$REALM" >/dev/null 2>&1; then
   log "realm $REALM created"
 fi
 kc update "realms/$REALM" \
-  -s displayName=Tiko -s registrationAllowed=false -s loginWithEmailAllowed=true \
+  -s displayName=Tiko -s registrationAllowed=true -s loginWithEmailAllowed=true \
   -s resetPasswordAllowed=true -s bruteForceProtected=true \
   -s accessTokenLifespan=300 -s ssoSessionIdleTimeout=1800 -s sslRequired=external
 log "realm $REALM updated"
 
-log "realm $REALM: self-registration off, no realm roles"
+log "realm $REALM: citizen self-registration on, no realm roles"
 
 # ------------------------------------------------------------------ clients
 cat > "$TMP/frontend.json" <<EOF
