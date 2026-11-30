@@ -83,6 +83,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push Docker image
+        id: lower
         if: github.event_name == 'push'
         env:
           OWNER: ${{github.repository_owner}}
