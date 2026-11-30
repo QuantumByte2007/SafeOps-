@@ -86,7 +86,7 @@ jobs:
         if: github.event_name == 'push'
         env:
           OWNER: ${{github.repository_owner}}
-        run:  echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT
+        run:  echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT"
       - name: Build and push Docker image
         if: github.event_name == 'push'
         uses: docker/build-push-action@v7
