@@ -81,12 +81,14 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push Docker image
+      - name: set lower case owner
         id: lower
         if: github.event_name == 'push'
         env:
           OWNER: ${{github.repository_owner}}
+        run:  echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT
+      - name: Build and push Docker image
+        if: github.event_name == 'push'
         uses: docker/build-push-action@v7
         with:
           context: .
