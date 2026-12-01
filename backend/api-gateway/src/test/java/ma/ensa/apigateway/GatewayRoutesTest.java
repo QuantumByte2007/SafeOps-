@@ -42,6 +42,8 @@ class GatewayRoutesTest {
             "/api/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/served",
             "/api/tickets/ce9b27c9-52c0-4dd1-9ae3-f62f34f8e98f/no-show",
             "/api/site-hours/0f8fad5b-d9cb-469f-a165-70867728950e",
+            "/api/public/organizations/org-example",
+            "/api/public/organizations/org-example/queues",
             "/api/citizen/me",
             "/api/citizen/appointments",
             "/api/appointments",
@@ -107,7 +109,7 @@ class GatewayRoutesTest {
             publicPaths.add(properties.getProperty("provider.jwt.public-paths[" + i + "]"));
         }
         assertEquals(List.of("/actuator/**", "/auth/keys", "/api/platform/plans", "/api/platform/signup", "/api/platform/signup/**",
-                "/api/platform/webhooks/**", "/api/platform/payments/fake/**", "/api/public/queues/**", "/api/public/tickets/**", "/api/public/appointments/**"), publicPaths);
+                "/api/platform/webhooks/**", "/api/platform/payments/fake/**", "/api/public/queues/**", "/api/public/tickets/**", "/api/public/appointments/**", "/api/public/organizations/**"), publicPaths);
     }
 
     @Test
@@ -155,7 +157,7 @@ class GatewayRoutesTest {
     void basePathsHaveTheirOwnPatterns() {
         assertEquals(Set.of("/api/queues", "/api/queues/**"), Set.copyOf(patternsByRoute.get("queue-queues")));
         assertEquals(Set.of("/api/appointments", "/api/appointments/**", "/api/public/appointments/**", "/api/citizen/appointments/**"), Set.copyOf(patternsByRoute.get("appointment-service")));
-        assertEquals(Set.of("/api/platform/**"), Set.copyOf(patternsByRoute.get("organization-service")));
+        assertEquals(Set.of("/api/platform/**", "/api/public/organizations/{slug}"), Set.copyOf(patternsByRoute.get("organization-service")));
     }
 
     @Test

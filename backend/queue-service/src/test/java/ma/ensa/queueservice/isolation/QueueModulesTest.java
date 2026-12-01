@@ -53,6 +53,8 @@ class QueueModulesTest {
     static final List<String> PRO = List.of("MANAGER_ROLE", "TICKET_TRANSFER", "BRANDING", "EXPORT", "REMINDERS", "FULL_STATS");
     static final TenantContext ESSENTIEL_ADMIN = new TenantContext("admin", "", "org-m", "ACTIVE", "ORG_ADMIN", List.of("site-m"), false, List.of());
     static final TenantContext PRO_ADMIN = ESSENTIEL_ADMIN.withModules(PRO);
+    static final TenantContext AGENT = new TenantContext("agent", "", "org-m", "ACTIVE", "AGENT", List.of("site-m"), false);
+    static final TenantContext OTHER_AGENT = new TenantContext("other-agent", "", "org-m", "ACTIVE", "AGENT", List.of("site-m"), false);
 
     @Autowired
     WebApplicationContext context;
@@ -133,8 +135,11 @@ class QueueModulesTest {
                 .andReturn().getResponse().getStatus()).isEqualTo(409);
         String departure = "/api/public/tickets/" + first + "/departure";
         assertThat(mvc.perform(post(departure)).andReturn().getResponse().getStatus()).isEqualTo(409);
-        mvc.perform(post("/api/tickets/" + first + "/start").with(as(ESSENTIEL_ADMIN)));
-        var completed = mvc.perform(post("/api/tickets/" + first + "/served").with(as(ESSENTIEL_ADMIN)))
+        mvc.perform(post("/api/tickets/" + first + "/start").with(as(AGENT)));
+        String completion = "/api/tickets/" + first + "/served";
+        assertThat(mvc.perform(post(completion).with(as(ESSENTIEL_ADMIN))).andReturn().getResponse().getStatus()).isEqualTo(403);
+        assertThat(mvc.perform(post(completion).with(as(OTHER_AGENT))).andReturn().getResponse().getStatus()).isEqualTo(403);
+        var completed = mvc.perform(post("/api/tickets/" + first + "/served").with(as(AGENT)))
                 .andReturn().getResponse();
         assertThat(completed.getStatus()).isEqualTo(200);
         assertThat(JsonPath.<String>read(completed.getContentAsString(), "$.current.code")).isEqualTo("A-002");
@@ -166,9 +171,9 @@ class QueueModulesTest {
         assertThat(FakeEmails.SENT).hasSize(1);
         assertThat(FakeEmails.SENT.getFirst().recipient()).isEqualTo("un@client.test");
         FakeEmails.SENT.clear();
-        mvc.perform(post("/api/tickets/" + first + "/start").with(as(ESSENTIEL_ADMIN)));
+        mvc.perform(post("/api/tickets/" + first + "/start").with(as(AGENT)));
         // Pro: finishing the first ticket calls the second and notifies those waiting behind it.
-        mvc.perform(post("/api/tickets/" + first + "/served").with(as(PRO_ADMIN)));
+        mvc.perform(post("/api/tickets/" + first + "/served").with(as(AGENT.withModules(PRO))));
         assertThat(FakeEmails.SENT).extracting(FakeEmails.Sent::recipient)
                 .containsExactlyInAnyOrder("un@client.test", "deux@client.test", "trois@client.test", "quatre@client.test");
         mvc.perform(post("/api/queues/1/call-next").with(as(PRO_ADMIN)));

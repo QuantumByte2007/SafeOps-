@@ -14,22 +14,21 @@ import { LockedPanel, PageTools, hasModule, useOrg } from './OrgSpace';
  */
 export function StatsPage() {
   const t = useT();
-  const { site, session, plans } = useOrg();
-  const siteId = site!.id;
+  const { session, plans } = useOrg();
   const today = todayInCasablanca();
   const [from, setFrom] = useState(addDays(today, -6));
   const [to, setTo] = useState(today);
   const [error, setError] = useState<unknown>(null);
-  const simple = useApi(() => api.stats(siteId), [siteId]);
+  const simple = useApi(() => api.stats(), []);
   const role = session.user.role;
   const manager = role === 'MANAGER' || role === 'ORG_ADMIN';
-  const full = useApi(() => (manager ? api.fullStats(siteId, from, to) : Promise.resolve(null)), [siteId, from, to, manager, session.plan.code]);
+  const full = useApi(() => (manager ? api.fullStats(undefined, from, to) : Promise.resolve(null)), [from, to, manager, session.plan.code]);
   const exportUnlocked = hasModule(session, 'EXPORT');
   const fullLocked = full.error instanceof ApiError && full.error.code === 'MODULE_LOCKED';
 
   const exportTickets = () => {
     setError(null);
-    api.exportTickets(siteId, from, to).then(csv => downloadText(`tickets-${site!.shortName}-${from}-${to}.csv`, csv)).catch(setError);
+    api.exportTickets(undefined, from, to).then(csv => downloadText(`tickets-${from}-${to}.csv`, csv)).catch(setError);
   };
 
   return (

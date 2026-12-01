@@ -12,7 +12,7 @@ import {
   type PlanChange, type PlatformAuditEntry, type PlatformOrg, type Role, type SimpleStats, type SupportGrant,
   type Appointment, type Checkout, type Counter, type Dashboard, type OnboardingInput, type OrgStatus, type OrgType,
   type Plan, type PlanCode, type Queue, type QueueInput, type Session, type SignupDraft, type Site, type SiteInput,
-  type StaffInput, type StaffMember, type Ticket,
+  type StaffInput, type StaffMember, type Ticket, type WorkspaceSettings,
 } from './api';
 import { http, serverChanged } from './http';
 import { dayOf, today as todayInCasablanca } from './clock';
@@ -58,6 +58,11 @@ export type LiveTicket = Pick<Ticket, 'id' | 'code' | 'status' | 'queueName' | '
   'estimatedWaitMinutes' | 'createdAt' | 'calledAt' | 'readOnly'> & { departedAt: string | null };
 
 const publicRequest = { auth: false };
+export const publicWorkspace = (slug: string) =>
+  http<Omit<WorkspaceSettings, 'tenantSlug'>>('GET', '/api/public/organizations/' + encodeURIComponent(slug), undefined, publicRequest);
+export const publicWorkspaceQueues = (slug: string) =>
+  http<{ code: string; name: string; open: boolean }[]>('GET',
+    '/api/public/organizations/' + encodeURIComponent(slug) + '/queues', undefined, publicRequest);
 const bookingsPath = '/api/public/appointments';
 const citizenAppointments = '/api/citizen/appointments';
 export const citizenMe = () => http<{ email: string }>('GET', '/api/citizen/me');
@@ -99,6 +104,8 @@ export async function session(): Promise<Session> {
   return { user: me.user, org: me.org, plan: plan(me.plan), billing: me.billing ?? { notice: 'NONE', dueDate: null, suspendOn: null } };
 }
 
+export const workspace = () => http<WorkspaceSettings>('GET', '/api/platform/workspace');
+export const saveWorkspace = (input: Omit<WorkspaceSettings, "tenantSlug">) => http<WorkspaceSettings>('PUT', '/api/platform/workspace', input);
 export const sites = () => http<Site[]>('GET', '/api/platform/sites');
 export type WeeklyHours = { dayOfWeek: number; opensAt: string; closesAt: string };
 export const siteHours = (siteId: string) => http<WeeklyHours[]>('GET', '/api/site-hours/' + encodeURIComponent(siteId));
@@ -165,17 +172,17 @@ export const exportAppointments = (siteId: string) =>
   http<string>('GET', `/api/appointments/export?siteId=${encodeURIComponent(siteId)}`, undefined, { text: true });
 
 /** CSV of the site's tickets over a period, made by the server (EXPORT module). */
-export const exportTickets = (siteId: string, from: string, to: string) =>
-  http<string>('GET', `/api/tickets/export?siteId=${encodeURIComponent(siteId)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, undefined, { text: true });
+export const exportTickets = (siteId: string | undefined, from: string, to: string) =>
+  http<string>('GET', `/api/tickets/export?${siteId ? "siteId=" + encodeURIComponent(siteId) + "&" : ""}from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, undefined, { text: true });
 
 /** Moves the ticket to the end of another queue of the site (TICKET_TRANSFER module). The counter it left is answered. */
 export const transferTicket = async (ticketId: string, toQueueId: string) =>
   counterView(await http<ServerCounter>('POST', `/api/tickets/${encodeURIComponent(ticketId)}/transfer`, { toQueueId: Number(toQueueId) }));
 
 /** Simple statistics (every plan) and full statistics (FULL_STATS module), counted by queue-service. */
-export const stats = (siteId: string) => http<SimpleStats>('GET', `/api/stats?siteId=${encodeURIComponent(siteId)}`);
-export const fullStats = (siteId: string, from: string, to: string) =>
-  http<FullStats>('GET', `/api/stats/full?siteId=${encodeURIComponent(siteId)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+export const stats = (siteId?: string) => http<SimpleStats>('GET', siteId ? '/api/stats?siteId=' + encodeURIComponent(siteId) : '/api/stats');
+export const fullStats = (siteId: string | undefined, from: string, to: string) =>
+  http<FullStats>('GET', `/api/stats/full?${siteId ? "siteId=" + encodeURIComponent(siteId) + "&" : ""}from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
 
 /** Waiting, served and open queues from queue-service, appointments from appointment-service. */
 export async function dashboard(siteId: string): Promise<Dashboard> {
@@ -357,16 +364,49 @@ export const completeFakePayment = async (session: string) => {
   await http('POST', '/api/platform/payments/fake/complete', { session }, { auth: false });
 };
 
-/** After the first sign-in: the first site, its first queue, and optionally a colleague. */
+type WorkspaceProgress = { step: number; error: string | null };
+export const workspaceProgress = () => http<WorkspaceProgress>('GET', '/api/platform/workspace/onboarding');
+const saveProgress = (step: number, error?: string) =>
+  http<WorkspaceProgress>('PUT', '/api/platform/workspace/onboarding', { step, error });
+
+/** Each completed operation is recorded so a fresh session can resume the wizard. */
 export async function onboarding(input: OnboardingInput): Promise<{ invited: { email: string; temporaryPassword: string } | null }> {
-  const site = await createSite({ name: input.siteName, city: input.city, address: input.address, shortName: '', opensAt: '09:00', closesAt: '17:00' });
-  await createQueue(site.id, { name: input.queueName || 'Accueil', prefix: input.prefix || 'A', counter: 'Poste 1', avgServiceMinutes: 5 });
-  // the signup draft is kept: clearing it now would send this tab back to step 1 (it expires on
-  // the server after 7 days, and a new choice of type starts a new signup)
-  const email = input.inviteEmail.trim();
-  if (!email) return { invited: null };
-  const invitation = await inviteStaff({ name: email.split('@')[0], email, role: 'AGENT', siteIds: [site.id] });
-  return { invited: { email: invitation.member.email, temporaryPassword: invitation.temporaryPassword } };
+  const progress = await workspaceProgress();
+  if (progress.step === 3) return { invited: null };
+  let step = progress.step + 1;
+  try {
+    const existing = await sites();
+    const profile = await workspace();
+    const site = existing.find(item => !item.readOnly) ??
+      await createSite({ name: input.siteName, city: input.city, address: input.address, shortName: '', opensAt: profile.opensAt, closesAt: profile.closesAt });
+    if (step === 1) {
+      await saveWorkspace({ name: input.siteName, address: input.address, logoUrl: profile.logoUrl, color: profile.color,
+        contactEmail: profile.contactEmail, contactPhone: profile.contactPhone, opensAt: profile.opensAt, closesAt: profile.closesAt });
+      await saveProgress(step);
+      step++;
+    }
+    if (step === 2) {
+      const queueName = input.queueName || 'Accueil';
+      const prefix = (input.prefix || 'A').toUpperCase();
+      const existingQueues = await queues(site.id);
+      if (!existingQueues.some(item => item.name === queueName && item.prefix === prefix)) {
+        await createQueue(site.id, { name: queueName, prefix, counter: 'Poste 1', avgServiceMinutes: 5 });
+      }
+      await saveProgress(step);
+      step++;
+    }
+    const email = input.inviteEmail.trim().toLowerCase();
+    let invited: { email: string; temporaryPassword: string } | null = null;
+    if (email && !(await staff()).some(member => member.email.toLowerCase() === email)) {
+      const invitation = await inviteStaff({ name: email.split('@')[0], email, role: 'AGENT', siteIds: [site.id] });
+      invited = { email: invitation.member.email, temporaryPassword: invitation.temporaryPassword };
+    }
+    await saveProgress(step);
+    return { invited };
+  } catch (failure) {
+    await saveProgress(step, 'SETUP_FAILED').catch(() => undefined);
+    throw failure;
+  }
 }
 
 // ---------------------------------------------------------------- billing (ORG_ADMIN)

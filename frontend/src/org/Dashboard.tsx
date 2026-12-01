@@ -8,10 +8,18 @@ import { useOrg } from './OrgSpace';
 
 export function DashboardPage() {
   const t = useT();
-  const { site } = useOrg();
-  const siteId = site!.id;
-  const stats = useApi(() => api.dashboard(siteId), [siteId]);
-  const queues = useApi(() => api.queues(siteId), [siteId]);
+  const { sites, workspace } = useOrg();
+  const stats = useApi(async () => {
+    const reports = await Promise.all(sites.map(site => api.dashboard(site.id)));
+    return {
+      waiting: reports.reduce((total, item) => total + item.waiting, 0),
+      servedToday: reports.some(item => item.servedToday === null) ? null :
+        reports.reduce((total, item) => total + (item.servedToday ?? 0), 0),
+      appointmentsToday: reports.reduce((total, item) => total + item.appointmentsToday, 0),
+      openQueues: reports.reduce((total, item) => total + item.openQueues, 0),
+    };
+  }, [sites]);
+  const queues = useApi(async () => (await Promise.all(sites.map(site => api.queues(site.id)))).flat(), [sites]);
   return (
     <>
       <ErrorNote error={stats.error} />
@@ -26,6 +34,7 @@ export function DashboardPage() {
       <section className="soft-card links-card">
         <div className="counter-section-head"><div><div className="label">{t('org.dashboard.linksEyebrow')}</div><h2>{t('org.dashboard.linksTitle')}</h2></div></div>
         <p className="muted">{t('org.dashboard.linksText')}</p>
+        {workspace && <Link href={'/o/' + workspace.tenantSlug} className="btn-light">{t('org.workspace.publicLink')}</Link>}
         <div className="public-links">
           {(queues.data ?? []).some(q => !q.publicCode) && <p className="muted small-print" data-testid="public-links-later">{t('org.dashboard.linksLater')}</p>}
           {(queues.data ?? []).filter(q => q.publicCode).map(q => (

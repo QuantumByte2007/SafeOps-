@@ -56,7 +56,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
      * (protected by the provider's signature, see WebhookTest) and the fake provider's page
      * (protected by its unguessable session reference).
      */
-    static final Set<String> PUBLIC = Set.of("GET /api/platform/plans", "POST /api/platform/signup", "POST /api/platform/signup/verify",
+    static final Set<String> PUBLIC = Set.of("GET /api/public/organizations/{slug}", "GET /api/platform/plans", "POST /api/platform/signup", "POST /api/platform/signup/verify",
             "POST /api/platform/webhooks/{provider}", "POST /api/platform/payments/fake/complete");
     static final Set<String> SERVICE = Set.of("GET /internal/context", "GET /internal/organizations/{organizationId}/standing",
             "POST /internal/organizations/{organizationId}/emails");
@@ -108,6 +108,15 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
     /** One request per non-public endpoint. Add one when you add an endpoint. */
     static final Map<String, Function<Target, MockHttpServletRequestBuilder>> TENANT_CASES = Map.ofEntries(
             entry("GET /api/platform/me", t -> get("/api/platform/me")),
+            entry("GET /api/platform/workspace", t -> get("/api/platform/workspace")),
+            entry("PUT /api/platform/workspace", t -> put("/api/platform/workspace").contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"name":"Workspace A","logoUrl":"","color":"#1fa38a","contactEmail":"desk@example.test",
+                             "contactPhone":"","address":"","opensAt":"09:00","closesAt":"17:00"}
+                            """)),
+            entry("GET /api/platform/workspace/onboarding", t -> get("/api/platform/workspace/onboarding")),
+            entry("PUT /api/platform/workspace/onboarding", t -> put("/api/platform/workspace/onboarding")
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"step\":1}")),
             entry("GET /api/platform/sites", t -> get("/api/platform/sites")),
             entry("POST /api/platform/sites", t -> post("/api/platform/sites").contentType(MediaType.APPLICATION_JSON).content(siteBody("New site"))),
             entry("PUT /api/platform/sites/{id}", t -> put("/api/platform/sites/" + t.site()).contentType(MediaType.APPLICATION_JSON).content(siteBody("Renamed"))),
@@ -366,7 +375,9 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
             assertThat(status).as(what + " answered " + status + " " + body).isIn(400, 403, 404);
         } else {
             // a success is only allowed on the caller's own organization (e.g. GET /me, a new site of A)
-            List<String> allowed = new java.util.ArrayList<>(List.of("GET /api/platform/me", "GET /api/platform/sites", "GET /api/platform/staff", "POST /api/platform/sites"));
+            List<String> allowed = new java.util.ArrayList<>(List.of("GET /api/platform/me", "GET /api/platform/sites", "GET /api/platform/staff", "POST /api/platform/sites",
+                    "GET /api/platform/workspace", "PUT /api/platform/workspace",
+                    "GET /api/platform/workspace/onboarding", "PUT /api/platform/workspace/onboarding"));
             allowed.addAll(CALLERS_OWN);
             assertThat(allowed).as(what + " answered " + status).anyMatch(what::endsWith);
         }

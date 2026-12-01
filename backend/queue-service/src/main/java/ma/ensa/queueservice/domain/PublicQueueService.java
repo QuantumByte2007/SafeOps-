@@ -100,6 +100,19 @@ public class PublicQueueService {
         });
     }
 
+    public record CatalogEntry(String code, String name, boolean open) {}
+
+    @Transactional(readOnly = true)
+    public List<CatalogEntry> catalog(String organizationId) {
+        var catalog = new TenantContext("", "", organizationId, "", "PUBLIC_CATALOG", List.of(), false);
+        var entries = tenants.as(catalog, "", () -> queues.findByOrganizationIdOrderByNameAscIdAsc(organizationId));
+        var siteAccess = new java.util.HashMap<String, Boolean>();
+        return entries.stream()
+                .filter(queue -> siteAccess.computeIfAbsent(queue.getSiteId(), site -> acceptsNewWork(organizationId, site)))
+                .map(queue -> new CatalogEntry(queue.getPublicCode(), queue.getName(), queue.isOpen()))
+                .toList();
+    }
+
     public PublicTicketView take(String code, String name) {
         return take(code, name, null);
     }

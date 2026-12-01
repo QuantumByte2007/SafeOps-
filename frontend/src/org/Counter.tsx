@@ -9,8 +9,8 @@ import { hasModule, useOrg } from './OrgSpace';
 
 export function CounterPage() {
   const t = useT();
-  const { site } = useOrg();
-  const queues = useApi(() => api.queues(site!.id), [site!.id]);
+  const { sites } = useOrg();
+  const queues = useApi(async () => (await Promise.all(sites.map(site => api.queues(site.id)))).flat(), [sites]);
   const [chosen, setChosen] = useState<string | null>(null);
   const queueId = queues.data?.find(q => q.id === chosen)?.id ?? queues.data?.[0]?.id ?? null;
   if (queues.error) return <ErrorNote error={queues.error} />;
@@ -65,10 +65,11 @@ function CounterBoard({ queueId, onChoose }: { queueId: string; onChoose: (id: s
                 <div className="current-name"><span className="profile-avatar mini">{(current.customerName || '?').slice(0, 2).toUpperCase()}</span><span><b>{current.customerName || t('org.counter.anonymous')}</b><small>{current.queueName}</small></span><Pill>{t(current.status === 'IN_SERVICE' ? 'org.counter.inService' : 'org.counter.called')}</Pill></div>
                 <div className="wait-info"><span><Clock3 size={15} /> {t('org.counter.calledAt', { time: current.calledAt ? formatTime(current.calledAt) : '—' })}</span></div>
                 <div className="action-row">
-                  {current.status === 'IN_SERVICE' ?
+                  {current.status === 'IN_SERVICE' ? session.user.role === 'AGENT' &&
                     <button className="outline-action" onClick={() => run(api.served(current.id))}><Check size={16} /> {t('org.counter.served')}</button> :
                     <>
-                      <Button kind="teal" onClick={() => run(api.startService(current.id))}>{t('org.counter.startService')}</Button>
+                      {session.user.role === 'AGENT' &&
+                        <Button kind="teal" onClick={() => run(api.startService(current.id))}>{t('org.counter.startService')}</Button>}
                       <button className="outline-action" onClick={() => run(api.noShow(current.id))}>{t('org.counter.noShow')}</button>
                     </>}
                 </div>

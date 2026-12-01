@@ -85,6 +85,14 @@ class GatewayContextFilterTest {
     }
 
     @Test
+    void aTenantHostResolvesOnlyAnExactOrganizationSlug() {
+        String id = "f93bd7d9-892e-401a-a0e3-72b15aa03c62";
+        assertThat(JwtAuthenticationFilter.organizationFromHost("org-" + id + ".tiko.test", "tiko.test")).isEqualTo(id);
+        assertThat(JwtAuthenticationFilter.organizationFromHost("prefix.org-" + id + ".tiko.test", "tiko.test")).isEmpty();
+        assertThat(JwtAuthenticationFilter.organizationFromHost("org-" + id + ".tiko.test.example", "tiko.test")).isNull();
+    }
+
+    @Test
     void theServiceReceivesTheContextFromThePlatformSignedForThisRequest() throws Exception {
         when(tokens.authenticate("good")).thenReturn(USER);
         Forwarded forwarded = call("PUT", "/api/queues/7", "good");

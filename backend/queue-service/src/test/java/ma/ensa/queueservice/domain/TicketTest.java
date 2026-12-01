@@ -44,7 +44,9 @@ class TicketTest {
         Ticket ticket = ticket();
         ticket.call();
 
-        ticket.startService();
+        ticket.startService("agent-a");
+        org.junit.jupiter.api.Assertions.assertTrue(ticket.canBeCompletedBy("agent-a"));
+        org.junit.jupiter.api.Assertions.assertFalse(ticket.canBeCompletedBy("agent-b"));
         ticket.serve();
 
         assertEquals(TicketStatus.SERVED, ticket.getStatus());
@@ -82,7 +84,7 @@ class TicketTest {
     void terminalTicketsCannotChangeAnyMore() {
         Ticket ticket = ticket();
         ticket.call();
-        ticket.startService();
+        ticket.startService("agent-a");
         ticket.serve();
 
         assertThrows(TicketTransitionException.class, ticket::serve);
@@ -98,7 +100,7 @@ class TicketTest {
         ticket.call();
         assertThrows(TicketTransitionException.class, ticket::confirmDeparture);
 
-        ticket.startService();
+        ticket.startService("agent-a");
         ticket.serve();
         ticket.confirmDeparture();
         var departedAt = ticket.getDepartedAt();

@@ -3,10 +3,10 @@
  * The menu comes from the role, the plan and the status. Those can only take rights away, and the
  * api layer refuses the same things again, so the menu is a convenience, not a protection.
  */
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
-import { TriangleAlert, ArrowLeft, BarChart3, Building2, CalendarDays, ChevronDown, ChevronRight, History, LayoutDashboard, List, Lock, LogOut, Ticket, Users, Zap, type LucideIcon } from 'lucide-react';
-import { ApiError, api, type ModuleCode, type Plan, type Role, type Session, type Site } from '../api';
+import { TriangleAlert, ArrowLeft, BarChart3, Settings, CalendarDays, ChevronRight, History, LayoutDashboard, List, Lock, LogOut, Ticket, Users, Zap, type LucideIcon } from 'lucide-react';
+import { ApiError, api, type ModuleCode, type Plan, type Role, type Session, type Site, type WorkspaceSettings } from '../api';
 import { login, logout } from '../auth';
 import { VocabularyProvider, errorText, formatDay, formatToday, useT, type TKey } from '../i18n';
 import { useApi } from '../shared/use-api';
@@ -15,13 +15,13 @@ import { DashboardPage } from './Dashboard';
 import { CounterPage } from './Counter';
 import { AppointmentsPage } from './Appointments';
 import { QueuesPage } from './Queues';
-import { SitesPage } from './Sites';
+import { WorkspacePage } from './Workspace';
 import { TeamPage } from './Team';
 import { PlanPage } from './Plan';
 import { AuditPage } from './Audit';
 import { StatsPage } from './Stats';
 
-export type Page = 'dashboard' | 'counter' | 'appointments' | 'queues' | 'stats' | 'sites' | 'team' | 'plan' | 'audit';
+export type Page = 'dashboard' | 'counter' | 'appointments' | 'queues' | 'stats' | 'workspace' | 'team' | 'plan' | 'audit';
 
 type NavItem = { page: Page; icon: LucideIcon; roles: Role[]; module?: ModuleCode };
 const STAFF: Role[] = ['AGENT', 'MANAGER', 'ORG_ADMIN'];
@@ -31,13 +31,13 @@ const NAV: NavItem[] = [
   { page: 'appointments', icon: CalendarDays, roles: STAFF },
   { page: 'queues', icon: List, roles: ['MANAGER', 'ORG_ADMIN'] },
   { page: 'stats', icon: BarChart3, roles: STAFF },
-  { page: 'sites', icon: Building2, roles: ['ORG_ADMIN'] },
+  { page: 'workspace', icon: Settings, roles: ['ORG_ADMIN'] },
   { page: 'team', icon: Users, roles: ['MANAGER', 'ORG_ADMIN'] },
   { page: 'plan', icon: Zap, roles: ['ORG_ADMIN'] },
   { page: 'audit', icon: History, roles: ['ORG_ADMIN'], module: 'AUDIT' },
 ];
 
-type OrgContextValue = { session: Session; plans: Plan[]; sites: Site[]; site: Site | null; setSiteId: (id: string) => void };
+type OrgContextValue = { session: Session; plans: Plan[]; sites: Site[]; site: Site | null; workspace: WorkspaceSettings | null };
 const OrgContext = createContext<OrgContextValue | null>(null);
 export function useOrg() {
   const value = useContext(OrgContext);
@@ -81,11 +81,11 @@ function Loaded({ session, page }: { session: Session; page: string }) {
   const plans = useApi(() => api.plans(), []);
   // a suspended organization's admin only reaches the plan page: no site data is asked for
   const sites = useApi(() => (suspended ? Promise.resolve([] as Site[]) : api.sites()), [suspended, session.plan.code, session.user.role]);
-  const [siteId, setSiteId] = useState<string | null>(null);
+  const workspace = useApi(() => suspended ? Promise.resolve(null) : api.workspace(), [suspended, session.org.id]);
   if (!plans.data || !sites.data) return <Screen eyebrowKey="org.eyebrow" titleKey="common.loading" />;
-  const site = sites.data.find(s => s.id === siteId) ?? sites.data[0] ?? null;
+  const site = sites.data.find(s => !s.readOnly) ?? sites.data[0] ?? null;
   return (
-    <OrgContext.Provider value={{ session, plans: plans.data, sites: sites.data, site, setSiteId }}>
+    <OrgContext.Provider value={{ session, plans: plans.data, sites: sites.data, site, workspace: workspace.data ?? null }}>
       <Shell page={page} />
     </OrgContext.Provider>
   );
@@ -113,14 +113,14 @@ export function Screen({ eyebrowKey, titleKey, textKey, link, action }: { eyebro
 function Shell({ page }: { page: string }) {
   const t = useT();
   const [, navigate] = useLocation();
-  const { session, plans, sites, site, setSiteId } = useOrg();
-  const [switchOpen, setSwitchOpen] = useState(false);
+  const { session, plans, workspace } = useOrg();
+  const name = workspace?.name ?? session.org.name;
   const role = session.user.role;
   // suspended, or a downgrade waiting for the admin's choice: the admin only reaches the plan page
   const restricted = session.org.status === 'SUSPENDED' || (session.org.selectionRequired && role === 'ORG_ADMIN');
   const items = NAV.filter(item => item.roles.includes(role));
   const usableItem = (item: NavItem) => (!restricted || item.page === 'plan') && (!item.module || hasModule(session, item.module));
-  const current = items.find(item => item.page === page && (!restricted || item.page === 'plan'));
+  const current = items.find(item => item.page === (page === "sites" ? "workspace" : page) && (!restricted || item.page === 'plan'));
   const fallback: Page = restricted ? 'plan' : 'dashboard';
 
   useEffect(() => { if (!current) navigate(`/app/${fallback}`, { replace: true }); }, [current, fallback, navigate]);
@@ -131,16 +131,12 @@ function Shell({ page }: { page: string }) {
     <div className="tenant-shell">
       <aside className="dash-sidebar">
         <Brand href="/app/dashboard" />
-        {site && (
-          <div className="tenant-switch-wrap">
-            <button className="tenant-switch" onClick={() => setSwitchOpen(!switchOpen)} disabled={sites.length < 2} data-testid="site-switch">
-              <span className="org-mark" style={{ background: site.tint, color: site.color }}>{site.shortName}</span>
-              <span><b>{site.name}</b><small>{session.org.name}</small></span>
-              {sites.length > 1 && <ChevronDown size={15} />}
-            </button>
-            {switchOpen && <div className="tenant-switch-menu">{sites.map(s => <button key={s.id} onClick={() => { setSiteId(s.id); setSwitchOpen(false); }}><span className="org-mark small" style={{ background: s.tint, color: s.color }}>{s.shortName}</span>{s.name}<span>{s.city}</span></button>)}</div>}
-          </div>
-        )}
+        <div className="tenant-switch">
+          {workspace?.logoUrl
+            ? <img className="org-mark" src={workspace.logoUrl} alt="" referrerPolicy="no-referrer" />
+            : <span className="org-mark" style={{ color: workspace?.color }}>{name.slice(0, 2).toUpperCase()}</span>}
+          <span><b>{name}</b></span>
+        </div>
         <div className="sidebar-label">{t('org.eyebrow')}</div>
         <nav className="tenant-links">
           {items.map(item => {
@@ -159,12 +155,12 @@ function Shell({ page }: { page: string }) {
       </aside>
       <main className="tenant-main">
         <header className="tenant-topbar">
-          <div className="crumb"><span>{site?.name ?? session.org.name}</span><ChevronRight size={14} /><b>{title}</b></div>
+          <div className="crumb"><span>{name}</span><ChevronRight size={14} /><b>{title}</b></div>
           <div className="topbar-right"><span className="today-label">{formatToday()}</span><span className="tenant-profile">{session.user.initials}</span><button className="icon-button" onClick={logout} aria-label={t('org.signOut')} title={t('org.signOut')} data-testid="sign-out"><LogOut size={16} /></button></div>
         </header>
         <section className="tenant-content">
           <StatusBanner />
-          <div className="page-heading"><div><div className="label">{t('org.eyebrow')} · {session.org.name.toUpperCase()}</div><h1>{title}</h1></div></div>
+          <div className="page-heading"><div><div className="label">{t('org.eyebrow')} · {name.toUpperCase()}</div><h1>{title}</h1></div></div>
           <PageBody page={current.page} />
         </section>
       </main>
@@ -231,7 +227,7 @@ function PageBody({ page }: { page: Page }) {
     case 'appointments': return <AppointmentsPage />;
     case 'queues': return <QueuesPage />;
     case 'stats': return <StatsPage />;
-    case 'sites': return <SitesPage />;
+    case 'workspace': return <WorkspacePage />;
     case 'team': return <TeamPage />;
     case 'plan': return <PlanPage />;
     case 'audit': return <AuditPage />;

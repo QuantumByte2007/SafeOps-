@@ -53,6 +53,7 @@ public class Ticket {
     private Instant createdAt;
     private Instant calledAt;
     private Instant serviceStartedAt;
+    private String serviceAgentSubject;
     private Instant closedAt;
     private Instant departedAt;
 
@@ -114,9 +115,15 @@ public class Ticket {
         closedAt = Instant.now();
     }
 
-    public void startService() {
+    public void startService(String agentSubject) {
         moveTo(TicketStatus.CALLED, TicketStatus.IN_SERVICE);
         serviceStartedAt = Instant.now();
+        serviceAgentSubject = agentSubject;
+    }
+
+    boolean canBeCompletedBy(String agentSubject) {
+        // Tickets already in service before V15 have no recorded agent.
+        return serviceAgentSubject == null || serviceAgentSubject.equals(agentSubject);
     }
 
     public void serve() {

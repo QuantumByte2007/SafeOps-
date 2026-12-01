@@ -130,7 +130,7 @@ class EndpointIsolationTest {
      * Customers (no account): the QR code's queue code and the ticket id are the only keys; no
      * organization or site id is ever sent. Covered by PublicQueueTest (real status, read-only).
      */
-    static final java.util.Set<String> PUBLIC = java.util.Set.of("GET /api/public/queues/{code}", "POST /api/public/queues/{code}/tickets",
+    static final java.util.Set<String> PUBLIC = java.util.Set.of("GET /api/public/queues/{code}", "GET /api/public/organizations/{slug}/queues", "POST /api/public/queues/{code}/tickets",
             "GET /api/public/tickets/{id}", "POST /api/public/tickets/{id}/cancel",
             "POST /api/public/tickets/{id}/departure");
     /** platform-service only (signed SERVICE caller), see PublicQueueTest. */
@@ -193,11 +193,13 @@ class EndpointIsolationTest {
             for (String endpoint : CASES.keySet()) {
                 resetData();
                 if (endpoint.equals("POST /api/tickets/{id}/served")) {
-                    mvc.perform(post("/api/tickets/" + A1.calledTicket() + "/start").with(signedAs(caller)));
+                    mvc.perform(post("/api/tickets/" + A1.calledTicket() + "/start").with(signedAs(AGENT_A1)));
                 }
                 MvcResult result = mvc.perform(CASES.get(endpoint).apply(A1).with(signedAs(caller))).andReturn();
                 int status = result.getResponse().getStatus();
-                if (endpoint.equals("POST /api/tickets/{id}/transfer")) {
+                if (endpoint.equals("POST /api/tickets/{id}/start") || endpoint.equals("POST /api/tickets/{id}/served")) {
+                    assertThat(status).as(endpoint).isEqualTo(403);
+                } else if (endpoint.equals("POST /api/tickets/{id}/transfer")) {
                     // reached the ticket, refused by the rule: it is already in that queue
                     assertThat(result.getResponse().getContentAsString()).as(endpoint).contains("INVALID");
                 } else if (endpoint.equals("GET /api/export/full") && caller == MANAGER_A1) {

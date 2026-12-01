@@ -295,6 +295,7 @@ services:
       context: ./backend
       dockerfile: api-gateway/Dockerfile
     environment:
+      TIKO_TENANT_DOMAIN: ${TIKO_TENANT_DOMAIN:-}
       TICKET_SERVICE_URL: http://ticket-service:8089
       USER_SERVICE_URL: http://user-service:8087
       PROVIDER_URL: http://keycloak:8080

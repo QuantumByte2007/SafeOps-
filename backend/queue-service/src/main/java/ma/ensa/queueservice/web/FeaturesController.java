@@ -42,7 +42,7 @@ public class FeaturesController {
 
     @Module(Module.EXPORT)
     @GetMapping(value = "/tickets/export", produces = "text/csv")
-    public ResponseEntity<String> export(@RequestParam String siteId,
+    public ResponseEntity<String> export(@RequestParam(required = false) String siteId,
                                          @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                                          @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=tickets.csv")
@@ -58,13 +58,13 @@ public class FeaturesController {
 
     @Module(Module.NONE)
     @GetMapping("/stats")
-    public SimpleStats simple(@RequestParam String siteId) {
+    public SimpleStats simple(@RequestParam(required = false) String siteId) {
         return features.simple(siteId);
     }
 
     @Module(Module.FULL_STATS)
     @GetMapping("/stats/full")
-    public FullStats full(@RequestParam String siteId,
+    public FullStats full(@RequestParam(required = false) String siteId,
                           @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
                           @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return features.full(siteId, from, to);

@@ -157,6 +157,11 @@ export type BillingOverview = {
 };
 
 /** servedToday is null when the server does not count it (yet). */
+export type WorkspaceSettings = {
+  name: string; logoUrl: string; color: string; contactEmail: string;
+  contactPhone: string; address: string; opensAt: string; closesAt: string; tenantSlug: string;
+};
+
 export type Dashboard = { waiting: number; servedToday: number | null; appointmentsToday: number; openQueues: number };
 
 /** amountMinor: the pro rata charged now (upgrade), or the new monthly price (downgrade); null = to be confirmed. */
@@ -274,6 +279,8 @@ export const api = {
   // organization space (staff) - real backend
   session: server.session,
   dashboard: server.dashboard,
+  workspace: server.workspace,
+  saveWorkspace: server.saveWorkspace,
   sites: server.sites,
   createSite: server.createSite,
   siteHours: server.siteHours,
@@ -331,6 +338,8 @@ export const api = {
   cancelLiveAppointment: server.cancelLiveAppointment,
   checkIn: server.checkIn,
   checkInCode: server.checkInCode,
+  publicWorkspace: server.publicWorkspace,
+  publicWorkspaceQueues: server.publicWorkspaceQueues,
   liveQueue: server.liveQueue,
   takeLiveTicket: server.takeLiveTicket,
   liveTicket: server.liveTicket,
@@ -356,6 +365,7 @@ export const api = {
   pay: server.pay,
   completeFakePayment: server.completeFakePayment,
   onboarding: server.onboarding,
+  workspaceProgress: server.workspaceProgress,
 
   // platform console (SUPER_ADMIN, SUPPORT) - real backend; no customer data in any answer
   platformMe: server.platformMe,

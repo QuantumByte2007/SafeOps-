@@ -130,7 +130,7 @@ public class QueueFeatures {
         Instant start = from.atStartOfDay(ZONE).toInstant();
         Instant end = to.plusDays(1).atStartOfDay(ZONE).toInstant();
         StringBuilder csv = new StringBuilder("code;queue;status;customer;taken_at;called_at;closed_at\n");
-        for (Ticket t : tickets.findBySiteIdAndCreatedAtBetweenOrderByCreatedAtAsc(siteId, start, end)) {
+        for (Ticket t : ticketsDuring(siteId, start, end)) {
             csv.append(String.join(";", cell(t.getCode()), cell(t.getQueue().getName()), t.getStatus().name(), cell(t.getOwnerName()),
                     time(t.getCreatedAt()), time(t.getCalledAt()), time(t.getClosedAt()))).append('\n');
         }
@@ -170,9 +170,11 @@ public class QueueFeatures {
     public SimpleStats simple(String siteId) {
         TenantContextHolder.require().requireRole(AGENT, MANAGER, ORG_ADMIN);
         LocalDate today = LocalDate.now(clock.withZone(ZONE));
-        List<Ticket> day = tickets.findBySiteIdAndCreatedAtBetweenOrderByCreatedAtAsc(siteId, today.atStartOfDay(ZONE).toInstant(),
+        List<Ticket> day = ticketsDuring(siteId, today.atStartOfDay(ZONE).toInstant(),
                 today.plusDays(1).atStartOfDay(ZONE).toInstant());
-        long waiting = queues.findBySiteIdOrderByIdAsc(siteId).stream().mapToLong(q -> tickets.countByQueueIdAndStatus(q.getId(), TicketStatus.WAITING)).sum();
+        long waiting = siteId == null ? tickets.countByStatus(TicketStatus.WAITING)
+                : queues.findBySiteIdOrderByIdAsc(siteId).stream()
+                        .mapToLong(q -> tickets.countByQueueIdAndStatus(q.getId(), TicketStatus.WAITING)).sum();
         return new SimpleStats(today.toString(), waiting, count(day, TicketStatus.SERVED), count(day, TicketStatus.NO_SHOW),
                 count(day, TicketStatus.CANCELLED), day.size());
     }
@@ -184,7 +186,7 @@ public class QueueFeatures {
         if (to.isBefore(from) || from.plusDays(92).isBefore(to)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID");
         }
-        List<Ticket> all = tickets.findBySiteIdAndCreatedAtBetweenOrderByCreatedAtAsc(siteId, from.atStartOfDay(ZONE).toInstant(),
+        List<Ticket> all = ticketsDuring(siteId, from.atStartOfDay(ZONE).toInstant(),
                 to.plusDays(1).atStartOfDay(ZONE).toInstant());
         Map<LocalDate, List<Ticket>> byDay = new TreeMap<>(all.stream().collect(Collectors.groupingBy(t -> LocalDate.ofInstant(t.getCreatedAt(), ZONE))));
         List<DayStats> days = new ArrayList<>();
@@ -199,6 +201,11 @@ public class QueueFeatures {
         Integer busiest = all.stream().collect(Collectors.groupingBy(t -> t.getCreatedAt().atZone(ZONE).getHour(), Collectors.counting()))
                 .entrySet().stream().max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
         return new FullStats(from.toString(), to.toString(), days, perQueue, busiest);
+    }
+
+    private List<Ticket> ticketsDuring(String siteId, Instant start, Instant end) {
+        return siteId == null ? tickets.findByCreatedAtBetweenOrderByCreatedAtAsc(start, end)
+                : tickets.findBySiteIdAndCreatedAtBetweenOrderByCreatedAtAsc(siteId, start, end);
     }
 
     private static long count(List<Ticket> list, TicketStatus status) {

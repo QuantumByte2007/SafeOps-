@@ -6,6 +6,7 @@ import { Landing } from './landing/Landing';
 import { StaffLogin } from './org/StaffLogin';
 import { OrgSpace } from './org/OrgSpace';
 import { BookingPage, LiveArrivalPage, LiveBookingPage, LiveManagePage, LiveQueuePage, LiveTicketPage, ManageAppointmentPage, PublicQueuePage, TicketPage } from './customer/CustomerPages';
+import { PublicWorkspacePage } from './customer/PublicWorkspace';
 import { CitizenBookingPage, CitizenPage } from './customer/CitizenPages';
 import { PlatformConsole } from './platform/PlatformConsole';
 import { ScenarioSwitcher } from './shared/ScenarioSwitcher';
@@ -39,6 +40,7 @@ export default function App() {
       <Route path="/app/:page">{params => <OrgSpace page={params.page} />}</Route>
       <Route path="/citizen/book/:code">{params => <CitizenBookingPage code={params.code} />}</Route>
       <Route path="/citizen" component={CitizenPage} />
+      <Route path="/o/:slug">{params => <PublicWorkspacePage key={params.slug} slug={params.slug} />}</Route>
       <Route path="/queue/:code/book">{params => <LiveBookingPage code={params.code} />}</Route>
       <Route path="/arrival/:proof">{params => <LiveArrivalPage proof={params.proof} />}</Route>
       <Route path="/booking/:token">{params => <LiveManagePage token={params.token} />}</Route>

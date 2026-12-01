@@ -9,9 +9,9 @@ import { PageTools, useOrg } from './OrgSpace';
 
 export function QueuesPage() {
   const t = useT();
-  const { site } = useOrg();
+  const { sites, site, session, workspace } = useOrg();
   const siteId = site!.id;
-  const queues = useApi(() => api.queues(siteId), [siteId]);
+  const queues = useApi(async () => (await Promise.all(sites.map(site => api.queues(site.id)))).flat(), [sites]);
   const [editing, setEditing] = useState<Queue | 'new' | null>(null);
   const [toDelete, setToDelete] = useState<Queue | null>(null);
   const [busy, setBusy] = useState(false);
@@ -30,7 +30,7 @@ export function QueuesPage() {
     <>
       <ErrorNote error={error ?? queues.error} />
       <PageTools>
-        <div className="filter-date"><List size={15} /> {site!.name}</div>
+        <div className="filter-date"><List size={15} /> {workspace?.name ?? session.org.name}</div>
         <button className="btn-teal" onClick={() => { setFormError(null); setEditing('new'); }}><Plus size={16} /> {t('org.queues.create')}</button>
       </PageTools>
       <div className="sites-grid">

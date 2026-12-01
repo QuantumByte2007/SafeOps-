@@ -31,3 +31,22 @@ database whose schema it did not create and whose history it cannot verify. Befo
 CI always starts from empty volumes, so it exercises the fresh path and never relies on the
 baseline. `V1__baseline.sql` must stay a faithful snapshot of the schema that version shipped
 with; never edit an applied migration.
+
+## Organization workspace transition
+
+Workspace branding and contact details are stored on the existing organization record. Queue
+and appointment IDs, public codes, former sites and staff scopes remain valid. The organization
+workspace combines the work visible under those scopes. New queues use the first writable site
+as a compatibility anchor. Public links use the stable slug formed by `org-` plus the organization UUID.
+
+Before merging former sites, execute the read-only queue audit against the queue database as its local
+database administrator. It reports cross-site counter labels, prefixes and conflicting calendars
+without reading ticket or appointment customer records.
+
+```powershell
+Get-Content -Raw db/workspace-audit.sql | docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d $QUEUE_DB_NAME'
+```
+
+For protected organization routes, set `TIKO_TENANT_DOMAIN` to the suffix served by your reverse
+proxy. The gateway binds the slug in the Host header to the organization and still checks membership.
+The public organization page is available at `/o/{slug}` independently of this deployment setting.

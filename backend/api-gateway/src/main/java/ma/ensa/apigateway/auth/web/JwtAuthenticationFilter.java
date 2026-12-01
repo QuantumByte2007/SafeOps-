@@ -58,6 +58,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final ContextSigner signer;
     private final List<PathPattern> publicPaths;
 
+    @org.springframework.beans.factory.annotation.Value("${tiko.tenant.domain:}")
+    private String tenantDomain = "";
+
     public JwtAuthenticationFilter(TokenAuthenticator authenticator, CallerContextResolver contexts, ContextSigner signer,
                                    JwtProperties properties) {
         this.authenticator = authenticator;
@@ -96,8 +99,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             if (CITIZEN.matches(PathContainer.parsePath(pathWithinApplication(request)))) {
                 context = new TenantContext(user.subject(), user.email(), "", "", TenantContext.CITIZEN, List.of(), false);
             } else {
-                context = contexts.resolve(user, request.getHeader(ORGANIZATION_CHOICE), request.getMethod(),
+                String tenant = organizationFromHost(request.getServerName(), tenantDomain);
+                if ("".equals(tenant)) {
+                    refuse(response, HttpServletResponse.SC_NOT_FOUND, "NOT_FOUND");
+                    return;
+                }
+                String requested = tenant == null ? request.getHeader(ORGANIZATION_CHOICE) : tenant;
+                context = contexts.resolve(user, requested, request.getMethod(),
                         request.getRequestURI() + (request.getQueryString() == null ? "" : "?" + request.getQueryString()));
+                if (tenant != null && !tenant.equals(context.organizationId())) {
+                    refuse(response, HttpServletResponse.SC_FORBIDDEN, "FORBIDDEN");
+                    return;
+                }
             }
         } catch (CallerContextResolver.PlatformUnavailableException e) {
             log.warn("caller context unavailable: {}", e.getMessage());
@@ -108,6 +121,15 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         // signed for this method and path: the downstream service checks both
         Map<String, String> signed = signer.sign(context, request.getMethod(), pathWithinApplication(request));
         chain.doFilter(new AuthenticatedRequest(request, signed), response);
+    }
+
+    static String organizationFromHost(String host, String configuredDomain) {
+        if (host == null || configuredDomain.isBlank()) return null;
+        String domain = configuredDomain.strip().toLowerCase(java.util.Locale.ROOT);
+        String lower = host.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.endsWith("." + domain)) return null;
+        String slug = lower.substring(0, lower.length() - domain.length() - 1);
+        return ma.ensa.tiko.context.TenantSlug.parse(slug).map(java.util.UUID::toString).orElse("");
     }
 
     private static void refuse(HttpServletResponse response, int status, String code) throws IOException {

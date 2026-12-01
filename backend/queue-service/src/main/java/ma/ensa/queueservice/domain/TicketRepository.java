@@ -38,6 +38,10 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
 
     long countByQueueIdAndStatus(Long queueId, TicketStatus status);
 
+    long countByStatus(TicketStatus status);
+
+    List<Ticket> findByCreatedAtBetweenOrderByCreatedAtAsc(java.time.Instant from, java.time.Instant to);
+
     List<Ticket> findByQueueIdAndStatusInOrderByNumberAsc(Long queueId, List<TicketStatus> statuses);
 
     boolean existsByQueueId(Long queueId);

@@ -29,15 +29,43 @@ import java.util.UUID;
 public class OrganizationController {
 
     private final OrganizationService organizations;
+    private final WorkspaceSettings workspace;
+    private final WorkspaceOnboarding onboarding;
 
-    public OrganizationController(OrganizationService organizations) {
+    public OrganizationController(OrganizationService organizations, WorkspaceSettings workspace, WorkspaceOnboarding onboarding) {
         this.organizations = organizations;
+        this.workspace = workspace;
+        this.onboarding = onboarding;
     }
 
     @Module(Module.NONE)
     @GetMapping("/me")
     public Me me() {
         return organizations.me();
+    }
+
+    @Module(Module.NONE)
+    @GetMapping("/workspace")
+    public WorkspaceSettings.View workspace() {
+        return workspace.get();
+    }
+
+    @Module(Module.NONE)
+    @PutMapping("/workspace")
+    public WorkspaceSettings.View saveWorkspace(@Valid @RequestBody WorkspaceSettings.Input input) {
+        return workspace.save(input);
+    }
+
+    @Module(Module.NONE)
+    @GetMapping("/workspace/onboarding")
+    public WorkspaceOnboarding.Progress onboarding() {
+        return onboarding.progress();
+    }
+
+    @Module(Module.NONE)
+    @PutMapping("/workspace/onboarding")
+    public WorkspaceOnboarding.Progress updateOnboarding(@Valid @RequestBody WorkspaceOnboarding.Update input) {
+        return onboarding.update(input);
     }
 
     @Module(Module.NONE)

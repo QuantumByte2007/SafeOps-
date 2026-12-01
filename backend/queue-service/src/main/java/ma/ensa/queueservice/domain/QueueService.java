@@ -148,20 +148,31 @@ public class QueueService {
         return counterView(queue);
     }
 
+    private static String servicingAgent() {
+        TenantContext caller = TenantContextHolder.require().requireRole(AGENT);
+        if (!AGENT.equals(caller.role()) || caller.subject().isBlank()) {
+            throw new TenantAccessException(403, "FORBIDDEN");
+        }
+        return caller.subject();
+    }
+
     public CounterView startService(UUID ticketId) {
-        staff();
+        String agent = servicingAgent();
         Ticket ticket = tickets.findByIdForUpdate(ticketId).orElseThrow(QueueService::notFound);
-        ticket.startService();
+        ticket.startService(agent);
         return counterView(ticket.getQueue());
     }
 
     public CounterView serve(UUID ticketId) {
-        staff();
+        String agent = servicingAgent();
         Long queueId = tickets.findQueueId(ticketId).orElseThrow(QueueService::notFound);
         ServiceQueue queue = lockedQueue(queueId);
         Ticket ticket = tickets.findByIdForUpdate(ticketId).orElseThrow(QueueService::notFound);
         if (!queueId.equals(ticket.getQueue().getId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "TICKET_MOVED");
+        }
+        if (!ticket.canBeCompletedBy(agent)) {
+            throw new TenantAccessException(403, "FORBIDDEN");
         }
         ticket.serve();
         notifyCustomer(ticket, "Tiko : prestation terminée", "La prestation du ticket " + ticket.getCode() + " est terminée.");
