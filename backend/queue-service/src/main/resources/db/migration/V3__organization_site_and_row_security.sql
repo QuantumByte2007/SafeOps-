@@ -7,7 +7,7 @@
 
 -- 1. establishment: this service's anchor for a site (id = the platform site id)
 ALTER TABLE establishment ADD COLUMN site_id varchar(64);
-UPDATE establishment SET site_id = id;
+UPDATE establishment SET site_id = id WHERE site_id IS NULL;
 UPDATE establishment SET organization_id = id WHERE organization_id IS NULL;
 ALTER TABLE establishment ALTER COLUMN site_id SET NOT NULL;
 ALTER TABLE establishment ALTER COLUMN organization_id SET NOT NULL;

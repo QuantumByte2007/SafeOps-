@@ -5,7 +5,7 @@
 
 ALTER TABLE appointment ADD COLUMN site_id varchar(128);
 UPDATE appointment SET organization_id = establishment_id WHERE organization_id IS NULL;
-UPDATE appointment SET site_id = establishment_id;
+UPDATE appointment SET site_id = establishment_id WHERE site_id IS NULL;
 ALTER TABLE appointment ALTER COLUMN organization_id SET NOT NULL;
 ALTER TABLE appointment ALTER COLUMN site_id SET NOT NULL;
 ALTER TABLE appointment ADD CONSTRAINT appointment_site_is_establishment CHECK (site_id = establishment_id);
