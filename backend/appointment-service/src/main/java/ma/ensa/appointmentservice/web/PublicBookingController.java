@@ -20,13 +20,13 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/public/appointments")
 public class PublicBookingController {
-    public record Slots(String queueName, List<Instant> available) {}
+    public record Slots(String queueName, List<Instant> available, String color) {}
     public record PublicAppointment(UUID id, Instant startsAt, AppointmentStatus status, UUID ticketId, String serviceName) {}
     public record Booking(UUID token, PublicAppointment appointment) {}
-    public record BookingRequest(@NotNull @Future Instant startsAt, @NotBlank @Size(max = 500) String reason,
+    public record BookingRequest(@NotNull @Future Instant startsAt, @Size(max = 500) String reason,
                                  @NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email) {}
 
-    public record CheckInRequest(@NotBlank @Size(max = 64) String proof) {}
+    public record CheckInRequest(@NotBlank @Size(max = 100) String proof) {}
 
     private final PublicBookingService bookings;
 
@@ -40,12 +40,6 @@ public class PublicBookingController {
         return bookings.slots(code, day);
     }
 
-    @Module(Module.NONE)
-    @PostMapping("/queues/{code}")
-    @ResponseStatus(HttpStatus.CREATED)
-    public Booking book(@PathVariable String code, @Valid @RequestBody BookingRequest request) {
-        return bookings.book(code, request);
-    }
 
     @Module(Module.NONE)
     @GetMapping("/{token}")

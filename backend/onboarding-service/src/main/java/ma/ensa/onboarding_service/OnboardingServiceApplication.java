@@ -1,16 +1,15 @@
 package ma.ensa.onboarding_service;
 
-import ma.ensa.onboarding_service.properties.KeycloakProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.boot.context.properties.EnableConfigurationProperties;
 
 @SpringBootApplication
-@EnableConfigurationProperties({KeycloakProperties.class})
 public class OnboardingServiceApplication {
-
-	public static void main(String[] args) {
-		SpringApplication.run(OnboardingServiceApplication.class, args);
-	}
-
+    public static void main(String[] args) {
+        if (args.length == 2 && "provision-database".equals(args[0])) {
+            ma.ensa.onboarding_service.database.TenantDatabaseProvisioner.run(java.util.UUID.fromString(args[1]));
+            return;
+        }
+        SpringApplication.run(OnboardingServiceApplication.class, args);
+    }
 }

@@ -1,5 +1,7 @@
 package ma.ensa.platformservice.signup;
 
+import ma.ensa.platformservice.organization.Handles;
+
 import ma.ensa.platformservice.billing.BillingCalendar;
 import ma.ensa.platformservice.billing.Invoices;
 import ma.ensa.platformservice.billing.Invoices.Invoice;
@@ -99,8 +101,18 @@ public class SignupService {
         String verificationToken = Tokens.newToken();
         String signupToken = Tokens.newToken();
 
-        jdbc.sql("INSERT INTO organization (id, name, type, plan_code, status, created_at) VALUES (?, ?, ?, ?, 'PENDING_PAYMENT', ?)")
-                .params(organizationId, request.organizationName().trim(), request.type(), request.plan(), now).update();
+        // the readable address (fit.tiko.ma); when taken, the name plus the start of the id
+        String readable = Handles.suggest(request.organizationName());
+        String insert = "INSERT INTO organization (id, name, type, plan_code, status, created_at, handle) "
+                + "VALUES (?, ?, ?, ?, 'PENDING_PAYMENT', ?, ?) ON CONFLICT (handle) DO NOTHING";
+        int created = 0;
+        for (String handle : java.util.stream.Stream.of(readable, Handles.suffixed(readable, organizationId),
+                "org-" + organizationId.toString().replace("-", "").substring(0, 16)).filter(Handles::isValid).toList()) {
+            created = jdbc.sql(insert).params(organizationId, request.organizationName().trim(), request.type(),
+                    request.plan(), now, handle).update();
+            if (created == 1) break;
+        }
+        if (created == 0) throw new ApiException(HttpStatus.CONFLICT, "HANDLE_TAKEN");
         jdbc.sql("INSERT INTO membership (id, organization_id, user_subject, email, display_name, role, created_at) VALUES (?, ?, ?, ?, ?, 'ORG_ADMIN', ?)")
                 .params(membershipId, organizationId, subject, address, name, now).update();
         jdbc.sql("INSERT INTO email_verification (token_hash, membership_id, organization_id, expires_at) VALUES (?, ?, ?, ?)")

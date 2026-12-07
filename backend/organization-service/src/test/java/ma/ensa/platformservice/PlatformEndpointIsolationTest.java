@@ -59,7 +59,37 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
     static final Set<String> PUBLIC = Set.of("GET /api/public/organizations/{slug}", "GET /api/platform/plans", "POST /api/platform/signup", "POST /api/platform/signup/verify",
             "POST /api/platform/webhooks/{provider}", "POST /api/platform/payments/fake/complete");
     static final Set<String> SERVICE = Set.of("GET /internal/context", "GET /internal/organizations/{organizationId}/standing",
-            "POST /internal/organizations/{organizationId}/emails");
+            "POST /internal/organizations/{organizationId}/emails", "GET /internal/organizations/{organization}/queue-policies/{queueId}",
+            // queue-service and appointment-service (desks, capacity), the gateway (host, citizen enrolment),
+            // onboarding-service (workspace) and the edge controller (custom domain)
+            "GET /internal/organizations/{organization}/agent-stations", "GET /internal/organizations/{organization}/booking-capacity",
+            "GET /internal/tenant/resolve", "POST /internal/citizen-membership", "POST /internal/onboarding/{organization}/workspace",
+            "POST /internal/tenant/domain-activated");
+
+    /**
+     * The signed-in account before it acts for an organization: its own memberships, and the
+     * acceptance of an invitation addressed to it (single use, see scripts/e2e/scenario.py, section 2).
+     */
+    static final Set<String> IDENTITY = Set.of("GET /api/platform/access", "POST /api/platform/invitations/accept");
+
+    /** The ORG_ADMIN's settings of their own organization (no id of another organization can be named). */
+    static final Map<String, java.util.function.Supplier<MockHttpServletRequestBuilder>> ADMIN_SETTINGS = Map.ofEntries(
+            entry("GET /api/platform/workspace/domain", () -> get("/api/platform/workspace/domain")),
+            entry("PUT /api/platform/workspace/domain", () -> put("/api/platform/workspace/domain").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"host\":\"rdv.example.test\"}")),
+            entry("POST /api/platform/workspace/domain/verify", () -> post("/api/platform/workspace/domain/verify")),
+            entry("DELETE /api/platform/workspace/domain", () -> delete("/api/platform/workspace/domain")),
+            entry("GET /api/platform/workspace/address", () -> get("/api/platform/workspace/address")),
+            entry("PUT /api/platform/workspace/address", () -> put("/api/platform/workspace/address").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"handle\":\"taken-by-attack\"}")),
+            entry("POST /api/platform/workspace/invitations", () -> post("/api/platform/workspace/invitations").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"name\":\"X\",\"email\":\"x@attack.test\",\"role\":\"AGENT\",\"siteIds\":[]}")),
+            entry("POST /api/platform/workspace/provision", () -> post("/api/platform/workspace/provision")),
+            entry("POST /api/platform/workspace/services/{id}/queue", () -> post("/api/platform/workspace/services/" + UUID.randomUUID() + "/queue")),
+            entry("PUT /api/platform/workspace/counter-links", () -> put("/api/platform/workspace/counter-links").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"changes\":[]}")),
+            entry("PUT /api/platform/workspace/resource-hours/{kind}/{id}", () -> put("/api/platform/workspace/resource-hours/services/" + UUID.randomUUID())
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"opensAt\":\"09:00\",\"closesAt\":\"10:00\"}")));
 
     /** The provider's API: SUPER_ADMIN / SUPPORT only, never a member of an organization (ProviderTest covers it in depth). */
     static final Map<String, Function<Org, MockHttpServletRequestBuilder>> PROVIDER_CASES = Map.ofEntries(
@@ -114,6 +144,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
                             {"name":"Workspace A","logoUrl":"","color":"#1fa38a","contactEmail":"desk@example.test",
                              "contactPhone":"","address":"","opensAt":"09:00","closesAt":"17:00"}
                             """)),
+            entry("GET /api/platform/workspace/arrival-code", t -> get("/api/platform/workspace/arrival-code")),
             entry("GET /api/platform/workspace/onboarding", t -> get("/api/platform/workspace/onboarding")),
             entry("PUT /api/platform/workspace/onboarding", t -> put("/api/platform/workspace/onboarding")
                     .contentType(MediaType.APPLICATION_JSON).content("{\"step\":1}")),
@@ -172,10 +203,74 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
         Set<String> classified = new TreeSet<>(PUBLIC);
         classified.addAll(SERVICE);
         classified.addAll(TENANT_CASES.keySet());
+        classified.addAll(Set.of("GET /api/platform/workspace/services", "POST /api/platform/workspace/services",
+                "PUT /api/platform/workspace/services/{id}", "DELETE /api/platform/workspace/services/{id}",
+                "GET /api/platform/workspace/counters", "POST /api/platform/workspace/counters",
+                "PUT /api/platform/workspace/counters/{id}", "DELETE /api/platform/workspace/counters/{id}",
+                "GET /api/platform/workspace/agents", "PUT /api/platform/workspace/agents/{id}/assignments"));
+        classified.add("GET /api/platform/workspace/counter-stations");
+        classified.addAll(IDENTITY);
+        classified.addAll(ADMIN_SETTINGS.keySet());
         classified.addAll(SIGNUP_CASES.keySet());
         classified.addAll(PROVIDER_CASES.keySet());
         assertThat(endpoints()).as("endpoints of platform-service vs the classification in this test")
                 .containsExactlyInAnyOrderElementsOf(classified);
+    }
+
+    @Test
+    void aWorkspaceAdminCanManageOnlyTheirResources() throws Exception {
+        String path = "/api/platform/workspace";
+        String service = """
+                {"code":"CIVIL","name":"Etat civil","description":"","prefix":"EC","durationMinutes":15,
+                 "appointmentEnabled":true,"walkInEnabled":true,"active":true}
+                """;
+        var created = mvc.perform(post(path + "/services").contentType(MediaType.APPLICATION_JSON).content(service)
+                .with(signedAs(A.adminContext()))).andReturn().getResponse();
+        assertThat(created.getStatus()).isEqualTo(201);
+        String id = com.jayway.jsonpath.JsonPath.read(created.getContentAsString(), "$.id");
+        assertThat(mvc.perform(get(path + "/services").with(signedAs(B.adminContext())))
+                .andReturn().getResponse().getContentAsString()).doesNotContain(id);
+        assertThat(mvc.perform(put(path + "/services/" + id).contentType(MediaType.APPLICATION_JSON).content(service)
+                .with(signedAs(B.adminContext()))).andReturn().getResponse().getStatus()).isEqualTo(404);
+        String counter = """
+                {"code":"G1","name":"Guichet 1","active":true,"maintenance":false,"serviceIds":["%s"]}
+                """.formatted(id);
+        assertThat(mvc.perform(post(path + "/counters").contentType(MediaType.APPLICATION_JSON).content(counter)
+                .with(signedAs(B.adminContext()))).andReturn().getResponse().getStatus()).isEqualTo(404);
+        var createdCounter = mvc.perform(post(path + "/counters").contentType(MediaType.APPLICATION_JSON).content(counter)
+                .with(signedAs(A.adminContext()))).andReturn().getResponse();
+        assertThat(createdCounter.getStatus()).as(createdCounter.getContentAsString()).isEqualTo(201);
+        String counterId = com.jayway.jsonpath.JsonPath.read(createdCounter.getContentAsString(), "$.id");
+        assertThat(mvc.perform(get(path + "/counter-stations").with(signedAs(B.adminContext())))
+                .andReturn().getResponse().getContentAsString()).as("B's counter stations").doesNotContain(counterId);
+        String assignments = """
+                {"serviceIds":["%s"],"counterIds":["%s"]}
+                """.formatted(id, counterId);
+        assertThat(mvc.perform(put(path + "/agents/" + A.agent1() + "/assignments")
+                        .contentType(MediaType.APPLICATION_JSON).content(assignments).with(signedAs(A.adminContext())))
+                .andReturn().getResponse().getStatus()).isEqualTo(200);
+        assertThat(mvc.perform(delete(path + "/services/" + id).with(signedAs(A.adminContext())))
+                .andReturn().getResponse().getStatus()).isEqualTo(204);
+        assertThat(mvc.perform(get(path + "/services").with(signedAs(A.adminContext())))
+                .andReturn().getResponse().getContentAsString()).contains("\"active\":false");
+    }
+
+    @Test
+    void onlyTheAdminChangesTheOrganizationsSettingsAndOnlyItsOwn() throws Exception {
+        String before = snapshot(A);
+        for (TenantContext notAdmin : List.of(A.as(A.manager1(), "MANAGER", A.site1()), A.as(A.agent1(), "AGENT", A.site1()))) {
+            for (var endpoint : ADMIN_SETTINGS.entrySet()) {
+                MvcResult result = mvc.perform(endpoint.getValue().get().with(signedAs(notAdmin))).andReturn();
+                assertThat(result.getResponse().getStatus()).as(notAdmin.role() + " " + endpoint.getKey()).isEqualTo(403);
+            }
+        }
+        assertThat(snapshot(A)).isEqualTo(before);
+        // B's admin reads B's address and domain, never A's
+        String handleOfA = String.valueOf(SignupTest.single("SELECT handle FROM organization WHERE id = ?", A.id()));
+        for (String read : List.of("GET /api/platform/workspace/address", "GET /api/platform/workspace/domain")) {
+            String body = mvc.perform(ADMIN_SETTINGS.get(read).get().with(signedAs(B.adminContext()))).andReturn().getResponse().getContentAsString();
+            assertThat(body).as(read).doesNotContain(handleOfA).doesNotContain(A.id().toString());
+        }
     }
 
     @Test
@@ -289,7 +384,8 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
     void serviceEndpointsRefuseMembers() throws Exception {
         for (String endpoint : SERVICE) {
             String[] parts = endpoint.split(" ", 2);
-            String path = parts[1].replace("{organizationId}", B.id().toString());
+            String path = parts[1].replace("{organizationId}", B.id().toString()).replace("{organization}", B.id().toString())
+                    .replace("{queueId}", "1");
             MvcResult result = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request(
                             org.springframework.http.HttpMethod.valueOf(parts[0]), path).param("subject", B.subject(B.admin())).param("site", B.site1().toString())
                     .contentType(MediaType.APPLICATION_JSON).content("{\"recipient\":\"x@y.test\",\"subject\":\"s\",\"body\":\"b\"}")
@@ -377,7 +473,7 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
             // a success is only allowed on the caller's own organization (e.g. GET /me, a new site of A)
             List<String> allowed = new java.util.ArrayList<>(List.of("GET /api/platform/me", "GET /api/platform/sites", "GET /api/platform/staff", "POST /api/platform/sites",
                     "GET /api/platform/workspace", "PUT /api/platform/workspace",
-                    "GET /api/platform/workspace/onboarding", "PUT /api/platform/workspace/onboarding"));
+                    "GET /api/platform/workspace/onboarding", "PUT /api/platform/workspace/onboarding", "GET /api/platform/workspace/arrival-code"));
             allowed.addAll(CALLERS_OWN);
             assertThat(allowed).as(what + " answered " + status).anyMatch(what::endsWith);
         }

@@ -100,7 +100,7 @@ public record TenantContext(String subject, String email, String organizationId,
     }
 
     public TenantContext requireCitizen() {
-        if (hasOrganization() || !CITIZEN.equals(role) || subject.isEmpty()) {
+        if (!CITIZEN.equals(role) || subject.isEmpty()) {
             throw new TenantAccessException(403, "FORBIDDEN");
         }
         return this;

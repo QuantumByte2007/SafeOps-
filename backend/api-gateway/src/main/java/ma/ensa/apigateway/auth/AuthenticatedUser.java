@@ -26,8 +26,14 @@ public record AuthenticatedUser(
         String clientId,
         Set<String> realmRoles,
         Map<String, Set<String>> clientRoles,
-        long expiresAt
+        long expiresAt,
+        boolean emailVerified
 ) {
+
+    public AuthenticatedUser(String subject, String username, String email, String clientId, Set<String> realmRoles,
+                             Map<String, Set<String>> clientRoles, long expiresAt) {
+        this(subject, username, email, clientId, realmRoles, clientRoles, expiresAt, true);
+    }
 
     public static AuthenticatedUser from(Jwt jwt) {
         JwtPayload payload = jwt.payload();
@@ -51,7 +57,7 @@ public record AuthenticatedUser(
                 payload.azp(),
                 realmRoles,
                 Map.copyOf(clientRoles),
-                payload.exp() == null ? 0L : payload.exp());
+                payload.exp() == null ? 0L : payload.exp(), Boolean.TRUE.equals(payload.email_verified()));
     }
 
     public boolean hasRealmRole(String role) {

@@ -28,11 +28,13 @@ public class AppointmentService {
     private final AppointmentRepository appointments;
     private final OrganizationStanding.Source standing;
     private final SlotCapacity capacity;
+    private final BookingQueueClient queues;
 
-    public AppointmentService(AppointmentRepository appointments, OrganizationStanding.Source standing, SlotCapacity capacity) {
+    public AppointmentService(AppointmentRepository appointments, OrganizationStanding.Source standing, SlotCapacity capacity, BookingQueueClient queues) {
         this.appointments = appointments;
         this.standing = standing;
         this.capacity = capacity;
+        this.queues = queues;
     }
 
     /**
@@ -55,9 +57,20 @@ public class AppointmentService {
         }
         String name = request.customerName() == null || request.customerName().isBlank() ? null : request.customerName().trim();
         // row-level security refuses a site that is not one of the caller's (403)
-        capacity.reserve(caller.organizationId(), request.siteId(), request.queueId(), request.startsAt());
+        if (!caller.siteIds().contains(request.siteId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        }
+        var queue = queues.getForStaff(request.queueId(), caller.organizationId(), request.siteId());
+        var nowInstant = java.time.Instant.now();
+        var day = request.startsAt().atZone(java.time.ZoneId.of("Africa/Casablanca")).toLocalDate();
+        if (!PublicBookingService.scheduled(queue, day, nowInstant).contains(request.startsAt())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "SLOT_UNAVAILABLE");
+        }
+        capacity.reserve(queue, request.startsAt());
         Appointment booked = new Appointment(caller.organizationId(), request.siteId(), request.queueId(),
                 request.startsAt(), request.reason().trim(), name);
+        booked.setExpectedDurationMinutes(queue.duration());
+        booked.setBookedServiceName(queue.name());
         booked.setCustomerEmail(request.customerEmail() == null || request.customerEmail().isBlank() ? null : request.customerEmail().trim());
         return toView(appointments.saveAndFlush(booked));
     }

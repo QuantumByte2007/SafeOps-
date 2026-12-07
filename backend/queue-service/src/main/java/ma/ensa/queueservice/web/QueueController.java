@@ -67,9 +67,15 @@ public class QueueController {
     }
 
     @Module(Module.NONE)
+    @GetMapping("/queues/occupied-counters")
+    public List<ma.ensa.queueservice.web.Views.OccupiedCounter> occupiedCounters() {
+        return service.occupiedCounters();
+    }
+
+    @Module(Module.NONE)
     @GetMapping("/queues/{id}/counter")
-    public CounterView counter(@PathVariable Long id) {
-        return service.counter(id);
+    public CounterView counter(@PathVariable Long id, @RequestParam(required = false) UUID counterId) {
+        return service.counter(id, counterId);
     }
 
     @Module(Module.NONE)
@@ -80,8 +86,8 @@ public class QueueController {
 
     @Module(Module.NONE)
     @PostMapping("/queues/{id}/call-next")
-    public CounterView callNext(@PathVariable Long id) {
-        return service.callNext(id);
+    public CounterView callNext(@PathVariable Long id, @RequestParam(required = false) UUID counterId) {
+        return service.callNext(id, counterId);
     }
 
     @Module(Module.NONE)

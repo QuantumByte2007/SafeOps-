@@ -50,7 +50,7 @@ public class PublicController {
     @PostMapping("/queues/{code}/tickets")
     @ResponseStatus(HttpStatus.CREATED)
     public PublicTicketView take(@PathVariable String code, @Valid @RequestBody(required = false) TakeTicketRequest request) {
-        return service.take(code, request == null ? null : request.name(), request == null ? null : request.email());
+        return service.take(code, request == null ? null : request.name(), request == null ? null : request.email(), request == null ? null : request.proof(), request == null ? null : request.requestId());
     }
 
     @Module(Module.NONE)

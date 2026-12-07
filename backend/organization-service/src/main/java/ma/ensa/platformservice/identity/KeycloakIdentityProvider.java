@@ -136,7 +136,7 @@ public class KeycloakIdentityProvider implements IdentityProvider {
         }
     }
 
-    private RestClient http() {
+    RestClient http() {
         RestClient current = client;
         if (current == null) {
             synchronized (this) {
@@ -149,7 +149,7 @@ public class KeycloakIdentityProvider implements IdentityProvider {
         return current;
     }
 
-    private String bearer() {
+    String bearer() {
         CachedToken current = cachedToken.get();
         if (current != null && Instant.now().isBefore(current.expiresAt())) {
             return "Bearer " + current.value();
@@ -182,7 +182,7 @@ public class KeycloakIdentityProvider implements IdentityProvider {
         }
     }
 
-    private String adminUri(String path) {
+    String adminUri(String path) {
         return keycloak.baseUrl() + "/admin/realms/" + keycloak.realm() + path;
     }
 

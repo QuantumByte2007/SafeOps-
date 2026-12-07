@@ -24,6 +24,10 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
     @Query("select t.queue.id from Ticket t where t.id = :id")
     Optional<Long> findQueueId(@Param("id") UUID id);
 
+    Optional<Ticket> findByQueueIdAndWalkInRequestId(Long queueId, UUID walkInRequestId);
+
+    List<Ticket> findTop100ByOwnerSubjectOrderByCreatedAtDesc(String ownerSubject);
+
     Optional<Ticket> findByAppointmentId(UUID appointmentId);
 
     interface TicketLocation {
@@ -44,7 +48,33 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
 
     List<Ticket> findByQueueIdAndStatusInOrderByNumberAsc(Long queueId, List<TicketStatus> statuses);
 
+    List<Ticket> findByStatusIn(List<TicketStatus> statuses);
+
+    @Query(value = """
+            SELECT count(*) FROM ticket other JOIN ticket mine ON mine.id=:ticketId
+            WHERE other.queue_id=:queueId AND other.status='WAITING'
+              AND (other.created_at - CASE WHEN other.appointment_id IS NULL THEN interval '0 seconds'
+                  ELSE :prioritySeconds * interval '1 second' END, other.id)
+                < (mine.created_at - CASE WHEN mine.appointment_id IS NULL THEN interval '0 seconds'
+                  ELSE :prioritySeconds * interval '1 second' END, mine.id)
+            """, nativeQuery = true)
+    long countAhead(@Param("queueId") long queueId, @Param("ticketId") UUID ticketId,
+                    @Param("prioritySeconds") long prioritySeconds);
+
     boolean existsByQueueId(Long queueId);
+
+    Optional<Ticket> findFirstByAssignedCounterIdAndStatusIn(UUID assignedCounterId, List<TicketStatus> statuses);
+
+    @Query(value = """
+            SELECT * FROM ticket WHERE queue_id IN (:queueIds) AND status='WAITING'
+              AND (appointment_id IS NULL OR queue_id NOT IN (:reservedForWalkIn))
+            ORDER BY created_at - CASE WHEN appointment_id IS NULL THEN interval '0 seconds'
+                ELSE :prioritySeconds * interval '1 second' END, id LIMIT 1
+            """, nativeQuery = true)
+    Optional<Ticket> nextEligible(@Param("queueIds") List<Long> queueIds, @Param("reservedForWalkIn") List<Long> reservedForWalkIn,
+                                  @Param("prioritySeconds") long prioritySeconds);
+
+    List<Ticket> findTop30ByServiceAgentSubjectAndStatusOrderByClosedAtDesc(String serviceAgentSubject, TicketStatus status);
 
     List<Ticket> findBySiteIdAndCreatedAtBetweenOrderByCreatedAtAsc(String siteId, java.time.Instant from, java.time.Instant to);
 

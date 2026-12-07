@@ -71,7 +71,7 @@ class QueueModulesTest {
         FakeStanding.reset();
         FakeEmails.SENT.clear();
         try (Connection c = QueueTestDatabase.superuser(URL); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE ticket, weekly_hours, service_queue, establishment");
+            s.execute("TRUNCATE ticket, weekly_hours, service_queue, establishment CASCADE");
             s.execute("INSERT INTO establishment (id, organization_id, site_id, active) VALUES ('site-m', 'org-m', 'site-m', true)");
             s.execute("INSERT INTO service_queue (id, establishment_id, organization_id, site_id, name, prefix, avg_service_minutes, counter, last_number, is_open, public_code)"
                     + " VALUES (1, 'site-m', 'org-m', 'site-m', 'Accueil', 'A', 5, 'P1', 0, true, 'qr-accueil'),"

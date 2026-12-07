@@ -19,6 +19,14 @@ public final class Views {
     private Views() {
     }
 
+    public record StationTicket(UUID id, String code, String serviceName, String customerName, TicketStatus status,
+                                Instant serviceStartedAt, Instant callExpiresAt) {}
+    public record AgentDesk(String state, UUID counterId, StationTicket current, List<QueueView> queues,
+                            List<StationTicket> history, Instant checkedAt) {}
+
+    public record CounterPresence(UUID counterId, boolean paused) {}
+    public record OccupiedCounter(Long queueId, UUID counterId, String serviceName, String code, TicketStatus status, Instant calledAt, Instant serviceStartedAt) {}
+
     public record QueueView(Long id, String siteId, String name, String prefix, String counter, int avgServiceMinutes,
                             long waiting, long estimatedWaitMinutes, boolean open, String publicCode) {
     }
@@ -27,18 +35,20 @@ public final class Views {
      * What a customer sees of a queue (QR code page). "available" is false whenever the queue
      * cannot take tickets for a reason the customer does not need to know (never billing).
      */
-    public record BookingQueue(Long id, String organizationId, String siteId, String name, List<WeeklyHoursView> hours) {}
+    public record CapacityStation(UUID id, List<Long> queueIds, java.time.LocalTime opensAt, java.time.LocalTime closesAt) {}
 
-    public record PublicQueueView(String code, boolean available, String queueName, boolean open, long waiting, long estimatedWaitMinutes) {
+    public record BookingQueue(Long id, String organizationId, String siteId, String name, List<WeeklyHoursView> hours, Integer durationMinutes, String color, List<CapacityStation> capacity) {}
+
+    public record PublicQueueView(String code, boolean available, String queueName, boolean open, long waiting, Long estimatedWaitMinutes, boolean appointmentEnabled, boolean arrivalRequired, String color) {
     }
 
     /** What a customer sees of their ticket. readOnly: it can be followed, not changed. */
     public record PublicTicketView(UUID id, String code, TicketStatus status, String queueName, String counter, long position,
-                                   long estimatedWaitMinutes, Instant createdAt, Instant calledAt, boolean readOnly, Instant departedAt) {
+                                   Long estimatedWaitMinutes, Instant createdAt, Instant calledAt, boolean readOnly, Instant departedAt, Instant callExpiresAt, Instant estimatedAt) {
     }
 
     /** email: optional, for "bientôt votre tour" (sent only when the organization's plan has REMINDERS). */
-    public record TakeTicketRequest(@Size(max = 80) String name, @jakarta.validation.constraints.Email @Size(max = 254) String email) {
+    public record TakeTicketRequest(@Size(max = 80) String name, @jakarta.validation.constraints.Email @Size(max = 254) String email, @Size(max = 100) String proof, UUID requestId) {
     }
 
     public record TransferRequest(@NotNull Long toQueueId) {

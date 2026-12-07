@@ -53,6 +53,20 @@ class TicketTest {
     }
 
     @Test
+    void transferringACalledTicketReleasesItsPhysicalCounter() {
+        var ticket = ticket();
+        var counterId = java.util.UUID.randomUUID();
+        ticket.call(counterId, "Récupération");
+        assertEquals(counterId, ticket.getAssignedCounterId());
+        assertEquals("Récupération", ticket.getCounterName());
+
+        ticket.transferTo(queue, 42);
+
+        org.junit.jupiter.api.Assertions.assertNull(ticket.getAssignedCounterId());
+        assertEquals(TicketStatus.WAITING, ticket.getStatus());
+    }
+
+    @Test
     void calledTicketCanBeMarkedNoShow() {
         Ticket ticket = ticket();
         ticket.call();

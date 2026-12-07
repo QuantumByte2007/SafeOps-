@@ -10,8 +10,8 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 /**
- * SIMULATED e-mail: the message is stored in email_outbox (in the caller's transaction) and never
- * delivered. The log line names the recipient and subject only, never the body (it holds tokens).
+ * The message is stored in email_outbox (in the caller's transaction); SmtpOutboxDispatch delivers it
+ * after commit when SMTP is configured, otherwise it stays there (simulated). The log line names the recipient and subject only, never the body (it holds tokens).
  */
 @Component
 public class OutboxEmailSender implements EmailSender {
@@ -27,9 +27,9 @@ public class OutboxEmailSender implements EmailSender {
     }
 
     @Override
-    public void send(UUID organizationId, String recipient, String subject, String body) {
-        jdbc.sql("INSERT INTO email_outbox (id, organization_id, recipient, subject, body, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-                .params(UUID.randomUUID(), organizationId, recipient, subject, body, OffsetDateTime.now(clock))
+    public void send(UUID organizationId, String senderName, String recipient, String subject, String body) {
+        jdbc.sql("INSERT INTO email_outbox (id, organization_id, sender_name, recipient, subject, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+                .params(UUID.randomUUID(), organizationId, senderName, recipient, subject, body, OffsetDateTime.now(clock))
                 .update();
         log.info("simulated e-mail to {}: {}", recipient, subject);
     }

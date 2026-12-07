@@ -50,3 +50,38 @@ Get-Content -Raw db/workspace-audit.sql | docker compose exec -T postgres sh -c 
 For protected organization routes, set `TIKO_TENANT_DOMAIN` to the suffix served by your reverse
 proxy. The gateway binds the slug in the Host header to the organization and still checks membership.
 The public organization page is available at `/o/{slug}` independently of this deployment setting.
+
+## Services, counters and staff assignments
+
+Organization administrators configure resources in **Prestations et guichets**. The existing
+**Équipe** screen invites users. The resource screen links agent memberships to the services and
+counters they can work with. Deactivation preserves IDs and relationships.
+
+For an existing queue, select it in the service editor. The organization service verifies the queue's
+owner through a signed internal API before saving the relationship. Once linked, booking and
+walk-in availability follow the service's configured modes. New tickets use its prefix and new
+public reservations record its duration. Existing bookings retain their saved duration or the
+30-minute migration default. The overlap check serializes reservations for the same queue.
+
+```mermaid
+sequenceDiagram
+    Admin->>Organization: Save service and link a queue
+    Organization->>Queue: Verify queue owner
+    Organization->>PostgreSQL: Save tenant-scoped configuration
+    Citizen->>Appointment: Request available times
+    Appointment->>Queue: Resolve queue and booking parameters
+    Queue->>Organization: Read admission policy
+    Appointment->>PostgreSQL: Lock queue capacity and insert reservation
+```
+
+The operational counter scheduler still uses the existing queue association. Resource assignments
+are stored as organization configuration and require separate integration with live counter sessions,
+shared capacity and wait-time simulation. Neither the Tenant Service nor existing Flyway migration
+files are changed in this step.
+
+The authenticated **QR code d'entrée** screen rotates a signed organization code. Both appointment
+and walk-in visitors can enter from the same screen. Walk-ins on newly linked services need the
+code to take a ticket. Existing unlinked queues keep their previous links. The default lifetime is
+90 seconds and can be set between 15 and 120 seconds with `TIKO_ARRIVAL_LIFETIME_SECONDS` on
+organization-service. A code contains no personal data. A recent code can still be shared remotely,
+so scanning does not independently guarantee physical presence.

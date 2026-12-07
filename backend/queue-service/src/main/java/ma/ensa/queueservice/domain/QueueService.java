@@ -9,7 +9,9 @@ import ma.ensa.queueservice.web.Views.TicketView;
 import ma.ensa.queueservice.web.Views.WeeklyHoursRequest;
 import ma.ensa.queueservice.web.Views.WeeklyHoursView;
 import ma.ensa.tiko.context.OrganizationEmailNotice;
+import ma.ensa.tiko.context.QueueServicePolicy;
 import ma.ensa.tiko.context.TenantAccessException;
+import ma.ensa.tiko.context.TenantDatabase;
 import org.springframework.context.ApplicationEventPublisher;
 import ma.ensa.tiko.context.TenantContext;
 import ma.ensa.tiko.context.TenantContextHolder;
@@ -46,12 +48,14 @@ public class QueueService {
     private final WeeklyHoursRepository hours;
     private final CheckInProof checkInProof;
     private final ApplicationEventPublisher events;
+    private final OrganizationQueuePolicies policies;
+    private final TenantDatabase tenants;
     // after the line moved: "bientôt votre tour" (QueueFeatures depends on this class, hence the provider)
     private final org.springframework.beans.factory.ObjectProvider<QueueFeatures> soon;
 
     public QueueService(EstablishmentRepository sites, ServiceQueueRepository queues,
                         TicketRepository tickets, WeeklyHoursRepository hours, CheckInProof checkInProof, ApplicationEventPublisher events,
-                        org.springframework.beans.factory.ObjectProvider<QueueFeatures> soon) {
+                        org.springframework.beans.factory.ObjectProvider<QueueFeatures> soon, OrganizationQueuePolicies policies, TenantDatabase tenants) {
         this.sites = sites;
         this.queues = queues;
         this.tickets = tickets;
@@ -59,6 +63,8 @@ public class QueueService {
         this.checkInProof = checkInProof;
         this.events = events;
         this.soon = soon;
+        this.policies = policies;
+        this.tenants = tenants;
     }
 
     private static TenantContext staff() {
@@ -84,6 +90,17 @@ public class QueueService {
         return toView(queues.save(queue));
     }
 
+    public QueueView provisionServiceQueue(UUID organization, UUID siteId, UUID serviceId, String name, String prefix, int duration) {
+        var scope = new TenantContext("organization-service", "", organization.toString(), "", ORG_ADMIN, List.of(siteId.toString()), false);
+        return tenants.as(scope, "", () -> {
+            var existing = queues.findByOrganizationIdAndServiceDefinitionId(scope.organizationId(), serviceId);
+            if (existing.isPresent()) return toView(existing.get());
+            var queue = new ServiceQueue(site(scope, siteId.toString()), name, prefix, duration, "—");
+            queue.linkServiceDefinition(serviceId);
+            return toView(queues.save(queue));
+        });
+    }
+
     public QueueView updateQueue(Long queueId, QueueRequest request) {
         manager();
         ServiceQueue queue = lockedQueue(queueId);
@@ -95,6 +112,9 @@ public class QueueService {
     public void deleteQueue(Long queueId) {
         manager();
         ServiceQueue queue = lockedQueue(queueId);
+        if (policies.forQueue(queue).name() != null) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "QUEUE_LINKED_SERVICE");
+        }
         if (tickets.existsByQueueId(queueId)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "QUEUE_HAS_TICKETS");
         }
@@ -104,45 +124,75 @@ public class QueueService {
     // ---------------------------------------------------------------- counter
 
     @Transactional(readOnly = true)
-    public CounterView counter(Long queueId) {
-        staff();
-        return counterView(queues.findById(queueId).orElseThrow(QueueService::notFound));
+    public CounterView counter(Long queueId) { return counter(queueId, null); }
+
+    @Transactional(readOnly = true)
+    public CounterView counter(Long queueId, UUID counterId) {
+        var caller = staff();
+        var queue = queues.findById(queueId).orElseThrow(QueueService::notFound);
+        if (AGENT.equals(caller.role()) && (counterId != null || policies.forQueue(queue).configuredCounters())) {
+            throw new TenantAccessException(403, "FORBIDDEN");
+        }
+        return counterView(queue, counterId);
     }
 
     @Transactional(readOnly = true)
     public String checkInCode(Long id) {
-        staff();
+        manager();
         ServiceQueue queue = queues.findById(id).orElseThrow(QueueService::notFound);
         return checkInProof.issue(queue.getId(), java.time.Instant.now());
     }
 
+    @Transactional(readOnly = true)
+    public List<ma.ensa.queueservice.web.Views.OccupiedCounter> occupiedCounters() {
+        manager();
+        return tickets.findByStatusIn(OCCUPIED).stream()
+                .map(ticket -> new ma.ensa.queueservice.web.Views.OccupiedCounter(ticket.getQueue().getId(), ticket.getAssignedCounterId(), ticket.getQueue().getName(), ticket.getCode(), ticket.getStatus(), ticket.getCalledAt(), ticket.getServiceStartedAt()))
+                .toList();
+    }
+
     /** Calls the next waiting ticket when the counter is free. */
-    public CounterView callNext(Long queueId) {
+    public CounterView callNext(Long queueId, UUID counterId) {
         staff();
         ServiceQueue queue = lockedQueue(queueId);
+        var policy = policies.forQueue(queue);
+        if (counterId != null || policy.configuredCounters()) {
+            throw new TenantAccessException(403, "FORBIDDEN");
+        }
         if (!queue.isOpen()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "QUEUE_CLOSED");
         }
-        if (!tickets.findByQueueIdAndStatusInOrderByNumberAsc(queueId, OCCUPIED).isEmpty()) {
+        if (!queue.isPublished(policy)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "COUNTER_UNAVAILABLE");
+        }
+        if (tickets.findByQueueIdAndStatusInOrderByNumberAsc(queueId, OCCUPIED).stream()
+                .anyMatch(ticket -> java.util.Objects.equals(ticket.getAssignedCounterId(), counterId)
+                        || ticket.getAssignedCounterId() == null)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "COUNTER_OCCUPIED");
         }
-        callWaitingTicket(queue);
-        return counterView(queue);
+        callWaitingTicket(queue, null);
+        return counterView(queue, counterId);
     }
 
-    private void callWaitingTicket(ServiceQueue queue) {
+    private static QueueServicePolicy.Station availableStation(QueueServicePolicy policy, UUID counterId) {
+        return policy.stations().stream()
+                .filter(station -> station.id().equals(counterId) && station.active() && !station.maintenance())
+                .findFirst().orElse(null);
+    }
+
+    private void callWaitingTicket(ServiceQueue queue, QueueServicePolicy.Station station) {
         tickets.findFirstForUpdateByQueueIdAndStatusOrderByNumberAsc(queue.getId(), TicketStatus.WAITING)
                 .ifPresent(ticket -> {
-                    ticket.call();
-                    notifyCustomer(ticket, "Tiko : c'est votre tour",
-                            "Présentez le ticket " + ticket.getCode() + " au guichet " + queue.getCounter() + ".");
+                    ticket.call(station == null ? null : station.id(), station == null ? null : station.name());
+                    notifyCustomer(ticket, "C'est votre tour",
+                            "Présentez le ticket " + ticket.getCode() + " au guichet " + ticket.getCounterName() + ".");
                 });
         tickets.flush();
         soon.ifAvailable(features -> features.notifySoon(queue));
     }
 
     public CounterView setOpen(Long queueId, boolean open) {
-        staff();
+        manager();
         ServiceQueue queue = lockedQueue(queueId);
         queue.setOpen(open);
         return counterView(queue);
@@ -159,8 +209,10 @@ public class QueueService {
     public CounterView startService(UUID ticketId) {
         String agent = servicingAgent();
         Ticket ticket = tickets.findByIdForUpdate(ticketId).orElseThrow(QueueService::notFound);
+        if (!ticket.canBeStartedBy(agent)) throw new TenantAccessException(403, "FORBIDDEN");
+        if (ticket.callExpired(java.time.Instant.now())) throw new ResponseStatusException(HttpStatus.CONFLICT, "COUNTER_UNAVAILABLE");
         ticket.startService(agent);
-        return counterView(ticket.getQueue());
+        return counterView(ticket.getQueue(), ticket.getAssignedCounterId());
     }
 
     public CounterView serve(UUID ticketId) {
@@ -175,21 +227,37 @@ public class QueueService {
             throw new TenantAccessException(403, "FORBIDDEN");
         }
         ticket.serve();
-        notifyCustomer(ticket, "Tiko : prestation terminée", "La prestation du ticket " + ticket.getCode() + " est terminée.");
-        if (queue.isOpen()) {
-            callWaitingTicket(queue);
+        notifyCustomer(ticket, "Prestation terminée", "La prestation du ticket " + ticket.getCode() + " est terminée.");
+        if (queue.isOpen() && ticket.getCallExpiresAt() == null && ticket.getAssignedCounterId() == null) {
+            nextAfterService(queue, ticket);
         }
-        return counterView(queue);
+        return counterView(queue, ticket.getAssignedCounterId());
+    }
+
+    private void nextAfterService(ServiceQueue queue, Ticket ticket) {
+        QueueServicePolicy policy;
+        try {
+            policy = policies.forQueue(queue);
+        } catch (ResponseStatusException unavailable) {
+            if (unavailable.getStatusCode() == HttpStatus.SERVICE_UNAVAILABLE) return;
+            throw unavailable;
+        }
+        var station = availableStation(policy, ticket.getAssignedCounterId());
+        if (queue.isPublished(policy) && (station != null || (ticket.getAssignedCounterId() == null && !policy.configuredCounters()))) {
+            tickets.flush();
+            callWaitingTicket(queue, station);
+        }
     }
 
     public CounterView noShow(UUID ticketId) {
-        staff();
+        String agent = servicingAgent();
         Ticket ticket = tickets.findByIdForUpdate(ticketId).orElseThrow(QueueService::notFound);
+        if (!ticket.canBeStartedBy(agent)) throw new TenantAccessException(403, "FORBIDDEN");
         ticket.noShow();
-        return counterView(ticket.getQueue());
+        return counterView(ticket.getQueue(), ticket.getAssignedCounterId());
     }
 
-    private void notifyCustomer(Ticket ticket, String subject, String body) {
+    void notifyCustomer(Ticket ticket, String subject, String body) {
         if (ticket.getCustomerEmail() == null) return;
         events.publishEvent(new OrganizationEmailNotice(ticket.getOrganizationId(), ticket.getCustomerEmail(), subject, body));
     }
@@ -199,7 +267,13 @@ public class QueueService {
     @Transactional(readOnly = true)
     public List<WeeklyHoursView> schedule(String siteId) {
         staff();
-        return hours.findBySiteIdOrderByDayOfWeekAscOpensAtAsc(siteId).stream().map(QueueService::toView).toList();
+        var intervals = hours.findBySiteIdOrderByDayOfWeekAscOpensAtAsc(siteId).stream().map(QueueService::toView).toList();
+        if (!intervals.isEmpty() || sites.findById(siteId).map(Establishment::hasBookingSchedule).orElse(false)) {
+            return intervals;
+        }
+        return queues.findBySiteIdOrderByIdAsc(siteId).stream().findFirst()
+                .map(policies::forQueue)
+                .map(policy -> BookingCalendar.effectiveHours(intervals, false, policy)).orElse(intervals);
     }
 
     /**
@@ -223,6 +297,7 @@ public class QueueService {
             previousDay = interval.dayOfWeek();
             previousClose = closesAt;
         }
+        site.markBookingScheduleConfigured();
         hours.deleteBySiteId(siteId);
         return hours.saveAll(intervals.stream()
                         .map(i -> new WeeklyHours(site, i.dayOfWeek().shortValue(), LocalTime.parse(i.opensAt()), LocalTime.parse(i.closesAt())))
@@ -250,15 +325,22 @@ public class QueueService {
         return new ResponseStatusException(HttpStatus.NOT_FOUND, "NOT_FOUND");
     }
 
+    CounterView counterAfterTransfer(ServiceQueue queue) { return counterView(queue); }
+
     private CounterView counterView(ServiceQueue queue) {
-        List<Ticket> called = tickets.findByQueueIdAndStatusInOrderByNumberAsc(queue.getId(), OCCUPIED);
+        return counterView(queue, null);
+    }
+
+    private CounterView counterView(ServiceQueue queue, UUID counterId) {
+        List<Ticket> called = tickets.findByQueueIdAndStatusInOrderByNumberAsc(queue.getId(), OCCUPIED).stream()
+                .filter(ticket -> java.util.Objects.equals(ticket.getAssignedCounterId(), counterId)).toList();
         TicketView current = called.isEmpty() ? null : toView(called.get(called.size() - 1));
         List<TicketView> waiting = tickets.findByQueueIdAndStatusOrderByNumberAsc(queue.getId(), TicketStatus.WAITING)
                 .stream().map(this::toView).toList();
         return new CounterView(toView(queue), current, waiting);
     }
 
-    private QueueView toView(ServiceQueue q) {
+    QueueView toView(ServiceQueue q) {
         long waiting = tickets.countByQueueIdAndStatus(q.getId(), TicketStatus.WAITING);
         return new QueueView(q.getId(), q.getSiteId(), q.getName(), q.getPrefix(), q.getCounter(), q.getAvgServiceMinutes(),
                 waiting, waiting * q.getAvgServiceMinutes(), q.isOpen(), q.getPublicCode());
@@ -269,7 +351,7 @@ public class QueueService {
         long position = t.getStatus() == TicketStatus.WAITING
                 ? tickets.countByQueueIdAndStatusAndNumberLessThan(q.getId(), TicketStatus.WAITING, t.getNumber()) + 1
                 : 0;
-        return new TicketView(t.getId(), t.getCode(), t.getStatus(), q.getId(), q.getName(), q.getCounter(),
+        return new TicketView(t.getId(), t.getCode(), t.getStatus(), q.getId(), q.getName(), t.getCounterName(),
                 t.getOwnerName(), position, position * q.getAvgServiceMinutes(), t.getCreatedAt(), t.getCalledAt());
     }
 

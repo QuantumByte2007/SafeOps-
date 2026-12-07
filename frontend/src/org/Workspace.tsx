@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { DomainSettings } from './DomainSettings';
 import { api, type WorkspaceSettings } from '../api';
 import { useT } from '../i18n';
 import { ErrorNote, LockedBadge, lowestPlanWith } from '../shared/ui';
@@ -11,7 +12,7 @@ export function WorkspacePage() {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [schedule, setSchedule] = useState(false);
+  const [schedule, setSchedule] = useState(() => new URLSearchParams(window.location.search).get('calendar') === '1');
   const branding = hasModule(session, 'BRANDING');
 
   if (!workspace) return <p>{t('org.workspace.unavailable')}</p>;
@@ -54,6 +55,7 @@ export function WorkspacePage() {
       {saved && <p role="status">{t('org.workspace.saved')}</p>}
       <button className="btn-dark" disabled={busy || session.user.readOnly}>{t(busy ? 'common.saving' : 'common.save')}</button>
     </form>
+    <DomainSettings slug={current.tenantSlug} />
     {site && !site.readOnly && <button className="btn-light" onClick={() => setSchedule(true)}>{t('org.sites.bookingSchedule')}</button>}
     {schedule && site && <ScheduleEditor site={{ ...site, name: current.name }} onClose={() => setSchedule(false)} />}
   </section>;

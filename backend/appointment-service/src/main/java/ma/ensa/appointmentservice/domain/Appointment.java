@@ -52,6 +52,9 @@ public class Appointment {
     @Column(name = "starts_at", nullable = false)
     private Instant startsAt;
 
+    @Column(name = "expected_duration_minutes", nullable = false)
+    private int expectedDurationMinutes = 30;
+
     @Column(nullable = false, length = 500)
     private String reason;
 
@@ -108,6 +111,10 @@ public class Appointment {
         status = outcome;
     }
 
+    int getExpectedDurationMinutes() { return expectedDurationMinutes; }
+
+    void setExpectedDurationMinutes(int minutes) { expectedDurationMinutes = minutes; }
+
     UUID getTicketId() {
         return ticketId;
     }
@@ -128,6 +135,11 @@ public class Appointment {
         ownerSubject = subject;
     }
 
+    /** The citizen who owns the booking (null for an anonymous booking with a private link). */
+    String getOwnerSubject() {
+        return ownerSubject;
+    }
+
     UUID issueBookingToken() {
         bookingToken = UUID.randomUUID();
         return bookingToken;
@@ -137,6 +149,12 @@ public class Appointment {
     public String getOrganizationId() { return organizationId; }
     public String getSiteId() { return siteId; }
     public Long getQueueId() { return queueId; }
+    void reschedule(Instant startsAt, int duration) {
+        this.startsAt = startsAt;
+        this.expectedDurationMinutes = duration;
+        this.reminderSentAt = null;
+    }
+
     public Instant getStartsAt() { return startsAt; }
     public String getReason() { return reason; }
     public AppointmentStatus getStatus() { return status; }

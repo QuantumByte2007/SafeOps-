@@ -77,7 +77,7 @@ public class TenantContextFilter extends OncePerRequestFilter {
                 return;
             }
             if (!READS.contains(request.getMethod()) && !context.isService() && !matches(writeExemptPaths, path)) {
-                if (context.hasOrganization() && !context.organizationUsable()) {
+                if (context.hasOrganization() && !TenantContext.CITIZEN.equals(context.role()) && !context.organizationUsable()) {
                     refuse(response, 403, "SUSPENDED".equals(context.organizationStatus()) ? "ORG_SUSPENDED" : "ORG_NOT_ACTIVE");
                     return;
                 }

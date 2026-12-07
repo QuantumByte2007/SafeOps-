@@ -22,11 +22,12 @@ import java.util.UUID;
 
 @RestController
 class TicketController {
-    record WalkIn(@Size(max = 80) String name, @Email @Size(max = 254) String email) {}
+    record WalkIn(@Size(max = 80) String name, @Email @Size(max = 254) String email, @Size(max = 100) String proof, UUID requestId) {}
     record Arrival(@NotNull UUID appointmentId, @NotNull @Positive Long queueId,
                    @NotBlank @Size(max = 64) String organizationId, @NotBlank @Size(max = 128) String siteId,
                    @Size(max = 120) String name, @Email @Size(max = 254) String email,
-                   @NotBlank @Size(max = 64) String proof) {}
+                   @Size(max = 100) String proof, @Size(max = 255) String operatorSubject,
+                   @Size(max = 255) String ownerSubject) {}
 
     private final TicketQueueClient queue;
 

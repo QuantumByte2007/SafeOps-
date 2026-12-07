@@ -51,6 +51,10 @@ class PlatformModulesTest extends PlatformIntegrationTest {
         mvc.perform(post("/internal/organizations/" + org.id + "/emails").with(as(TenantContext.service("queue-service")))
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk());
         assertThat(org.count("SELECT count(*) FROM email_outbox WHERE organization_id = :org AND recipient = 'client@ex.test'")).isEqualTo(1);
+        // the citizen sees the organization as the sender, never the provider
+        assertThat(org.count("""
+                SELECT count(*) FROM email_outbox e JOIN organization o ON o.id = e.organization_id
+                WHERE e.organization_id = :org AND e.recipient = 'client@ex.test' AND e.sender_name = COALESCE(o.workspace_name, o.name)""")).isEqualTo(1);
         TenantContext admin = new TenantContext(org.youSubject, "", org.id.toString(), "ACTIVE", "ORG_ADMIN", List.of(), false);
         mvc.perform(post("/internal/organizations/" + org.id + "/emails").with(as(admin))
                 .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());

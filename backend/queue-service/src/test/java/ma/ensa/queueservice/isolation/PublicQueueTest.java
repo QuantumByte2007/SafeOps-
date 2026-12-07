@@ -62,7 +62,7 @@ class PublicQueueTest {
         mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(tenantContextFilter.getFilter()).build();
         FakeStanding.reset();
         try (Connection c = QueueTestDatabase.superuser(URL); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE ticket, weekly_hours, service_queue, establishment");
+            s.execute("TRUNCATE ticket, weekly_hours, service_queue, establishment CASCADE");
             for (String[] o : new String[][]{{"org-a", "site-a"}, {"org-b", "site-b"}}) {
                 s.execute("INSERT INTO establishment (id, organization_id, site_id, active) VALUES ('%s', '%s', '%s', true)".formatted(o[1], o[0], o[1]));
                 s.execute(("INSERT INTO service_queue (establishment_id, organization_id, site_id, name, prefix, avg_service_minutes, counter, last_number, is_open, public_code)"

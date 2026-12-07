@@ -109,7 +109,7 @@ class GatewayRoutesTest {
             publicPaths.add(properties.getProperty("provider.jwt.public-paths[" + i + "]"));
         }
         assertEquals(List.of("/actuator/**", "/auth/keys", "/api/platform/plans", "/api/platform/signup", "/api/platform/signup/**",
-                "/api/platform/webhooks/**", "/api/platform/payments/fake/**", "/api/public/queues/**", "/api/public/tickets/**", "/api/public/appointments/**", "/api/public/organizations/**"), publicPaths);
+                "/api/platform/webhooks/**", "/api/platform/payments/fake/**", "/api/public/queues/**", "/api/public/tickets/**", "/api/public/appointments/**", "/api/public/organizations/**", "/api/public/live/tickets/*", "/api/public/tenant"), publicPaths);
     }
 
     @Test
@@ -125,7 +125,7 @@ class GatewayRoutesTest {
 
     @Test
     void routesGoToTheExpectedServices() {
-        assertEquals(Set.of("appointment-service", "organization-service", "queue-tickets", "queue-queues", "queue-site-hours", "queue-public", "queue-stats", "user-service", "ticket-service"),
+        assertEquals(Set.of("appointment-service", "organization-service", "queue-tickets", "queue-queues", "queue-site-hours", "queue-public", "queue-stats", "user-service", "ticket-service", "notification-live", "onboarding-service"),
                 uriByRoute.keySet());
         assertTrue(uriByRoute.get("appointment-service").contains("APPOINTMENT_SERVICE_URL"));
         assertTrue(uriByRoute.get("organization-service").contains("PLATFORM_SERVICE_URL"));

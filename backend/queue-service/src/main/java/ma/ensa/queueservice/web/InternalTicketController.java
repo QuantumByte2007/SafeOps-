@@ -30,7 +30,7 @@ public class InternalTicketController {
     @ResponseStatus(HttpStatus.CREATED)
     public Views.PublicTicketView take(@PathVariable String code, @Valid @RequestBody(required = false) Views.TakeTicketRequest input) {
         requireTicketService();
-        return queues.take(code, input == null ? null : input.name(), input == null ? null : input.email());
+        return queues.take(code, input == null ? null : input.name(), input == null ? null : input.email(), input == null ? null : input.proof(), input == null ? null : input.requestId());
     }
 
     @Module(Module.NONE)

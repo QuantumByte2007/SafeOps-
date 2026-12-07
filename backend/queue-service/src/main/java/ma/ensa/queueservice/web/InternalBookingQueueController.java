@@ -21,8 +21,11 @@ public class InternalBookingQueueController {
 
     private final PublicQueueService queues;
 
-    public InternalBookingQueueController(PublicQueueService queues) {
+    private final ma.ensa.queueservice.domain.QueueService staffQueues;
+
+    public InternalBookingQueueController(PublicQueueService queues, ma.ensa.queueservice.domain.QueueService staffQueues) {
         this.queues = queues;
+        this.staffQueues = staffQueues;
     }
 
     @Module(Module.NONE)
@@ -32,8 +35,42 @@ public class InternalBookingQueueController {
         return queues.bookingQueue(code);
     }
 
+    @Module(Module.NONE)
+    @GetMapping("/internal/staff-booking-queue")
+    public Views.BookingQueue staffBookingQueue(@RequestParam long id, @RequestParam @Size(max = 64) String organization, @RequestParam @Size(max = 64) String site) {
+        requireAppointmentService();
+        return queues.staffBookingQueue(id, organization, site);
+    }
+
+    @Module(Module.NONE)
+    @GetMapping("/internal/queue-reference")
+    public PublicQueueService.QueueReference queueReference(@RequestParam String code) {
+        if (!"organization-service".equals(TenantContextHolder.require().subject())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        }
+        return queues.queueReference(code);
+    }
+
+    public record ProvisionQueue(@NotNull UUID organizationId, @NotNull UUID siteId, @NotNull UUID serviceId,
+                                 @NotBlank @Size(max = 120) String name, @NotBlank @Size(max = 4) String prefix,
+                                 @jakarta.validation.constraints.Min(1) @jakarta.validation.constraints.Max(240) int duration) {}
+
+    @Module(Module.NONE)
+    @PostMapping("/internal/service-queues")
+    public ProvisionedQueue provision(@Valid @RequestBody ProvisionQueue input) {
+        if (!"organization-service".equals(TenantContextHolder.require().subject())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        }
+        var queue = staffQueues.provisionServiceQueue(input.organizationId(), input.siteId(), input.serviceId(), input.name(),
+                input.prefix(), input.duration());
+        return new ProvisionedQueue(queue.id(), queue.publicCode());
+    }
+
+    public record ProvisionedQueue(Long id, String publicCode) {}
+
     public record Arrival(@NotNull UUID appointmentId, @NotNull Long queueId, @NotBlank String organizationId,
-                          @NotBlank String siteId, String name, String email, @NotBlank @Size(max = 64) String proof) {}
+                          @NotBlank String siteId, String name, String email, @Size(max = 100) String proof, @Size(max = 255) String operatorSubject,
+                          @Size(max = 255) String ownerSubject) {}
 
     @Module(Module.NONE)
     @PostMapping("/internal/appointment-arrivals")

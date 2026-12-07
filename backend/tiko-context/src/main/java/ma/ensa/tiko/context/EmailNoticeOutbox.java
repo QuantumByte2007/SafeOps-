@@ -45,7 +45,9 @@ class EmailNoticeOutbox {
     @Scheduled(fixedDelayString = "${tiko.notifications.poll-delay:2000}")
     public void publishPending() {
         try {
-            for (int i = 0; i < 25 && Boolean.TRUE.equals(transactions.execute(status -> publishNext())); i++) {
+            // the outbox is under forced row-level security: only the relay role reads and removes rows
+            for (int i = 0; i < 25 && Boolean.TRUE.equals(TenantContextHolder.runAs(OutboxRelay.CONTEXT, "",
+                    () -> transactions.execute(status -> publishNext()))); i++) {
                 // Each confirmed message commits individually.
             }
         } catch (RuntimeException failure) {

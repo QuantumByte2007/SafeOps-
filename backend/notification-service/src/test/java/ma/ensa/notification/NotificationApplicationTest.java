@@ -11,6 +11,7 @@ class NotificationApplicationTest {
     @Test
     void workerStartsAndDeclaresDurableMailAndFailedMailQueues() {
         try (var context = new SpringApplicationBuilder(NotificationApplication.class).run(
+                "--server.port=0",
                 "--spring.rabbitmq.listener.simple.auto-startup=false",
                 "--spring.rabbitmq.dynamic=false",
                 "--spring.rabbitmq.password=test",

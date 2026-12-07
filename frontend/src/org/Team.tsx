@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus, Users } from 'lucide-react';
-import { api, type Invitation, type Role, type StaffMember } from '../api';
+import { api, type Role, type StaffMember } from '../api';
 import { useT, type TKey } from '../i18n';
 import { useApi } from '../shared/use-api';
 import { ConfirmDialog, ErrorNote, LockedBadge, Modal, Pill, lowestPlanWith } from '../shared/ui';
@@ -19,7 +19,7 @@ export function TeamPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [formError, setFormError] = useState<unknown>(null);
-  const [invited, setInvited] = useState<Invitation | null>(null);
+  const [invited, setInvited] = useState<string | null>(null);
   const [removing, setRemoving] = useState<StaffMember | null>(null);
   const isAdmin = session.user.role === 'ORG_ADMIN';
   const managerUnlocked = hasModule(session, 'MANAGER_ROLE');
@@ -29,8 +29,8 @@ export function TeamPage() {
 
   const invite = (data: FormData) => {
     setBusy(true); setFormError(null);
-    api.inviteStaff({ name: String(data.get('name') ?? ''), email: String(data.get('email') ?? ''), role, siteIds: sites.filter(site => !site.readOnly).map(site => site.id) })
-      .then(invitation => { setInviting(false); setInvited(invitation); }).catch(setFormError).finally(() => setBusy(false));
+    api.sendStaffInvite({ name: String(data.get('name') ?? ''), email: String(data.get('email') ?? ''), role, siteIds: sites.filter(site => !site.readOnly).map(site => site.id) })
+      .then(() => { setInviting(false); setInvited(String(data.get('email') ?? '')); }).catch(setFormError).finally(() => setBusy(false));
   };
 
   const changeRole = (m: StaffMember, to: Role) => {
@@ -49,7 +49,7 @@ export function TeamPage() {
       <ErrorNote error={error ?? team.error} />
       {invited && (
         <div className="status-banner amber" role="status" data-testid="invited">
-          <span>{t('org.team.invited', { email: invited.member.email })} <b className="temporary-password">{invited.temporaryPassword}</b></span>
+          <span>Invitation enregistrée pour {invited}.</span>
           <button className="text-link" onClick={() => setInvited(null)}>{t('common.close')}</button>
         </div>
       )}

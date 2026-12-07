@@ -24,9 +24,13 @@ public class PaymentApplication {
     private final Clock clock;
     private final StatusMachine machine;
     private final PlanChanges planChanges;
+    private final ma.ensa.tiko.context.TenantDatabase tenants;
+    private final ma.ensa.platformservice.email.EmailSender email;
+    private final ma.ensa.platformservice.config.PlatformProperties configuration;
 
     public PaymentApplication(JdbcClient jdbc, Platform platform, BillingCalendar calendar, Invoices invoices, Clock clock,
-                              StatusMachine machine, PlanChanges planChanges) {
+                              StatusMachine machine, PlanChanges planChanges, ma.ensa.tiko.context.TenantDatabase tenants,
+                              ma.ensa.platformservice.email.EmailSender email, ma.ensa.platformservice.config.PlatformProperties configuration) {
         this.jdbc = jdbc;
         this.platform = platform;
         this.calendar = calendar;
@@ -34,6 +38,9 @@ public class PaymentApplication {
         this.clock = clock;
         this.machine = machine;
         this.planChanges = planChanges;
+        this.tenants = tenants;
+        this.email = email;
+        this.configuration = configuration;
     }
 
     public void apply(UUID organizationId, UUID paymentId, String actor) {
@@ -62,6 +69,22 @@ public class PaymentApplication {
         platform.audit(organizationId, actor, "PAYMENT_RECEIVED", String.join(", ", paid.stream().map(Paid::number).toList()));
 
         statusAfterPayment(organizationId, actor);
+        if (paid.stream().anyMatch(invoice -> "FIRST_MONTH".equals(invoice.kind()))) announceWorkspace(organizationId);
+    }
+
+    private void announceWorkspace(UUID id) {
+        var scope = new ma.ensa.tiko.context.TenantContext("platform", "", id.toString(), "ACTIVE", "ORG_ADMIN", List.of(), false);
+        tenants.as(scope, "", () -> {
+        jdbc.sql("""
+                SELECT m.email FROM membership m JOIN organization o ON o.id=m.organization_id
+                WHERE o.id=? AND o.status='ACTIVE' AND m.role='ORG_ADMIN' AND m.active
+                ORDER BY m.created_at,m.id LIMIT 1
+                """).param(id).query(String.class).optional().ifPresent(recipient ->
+                email.send(id,recipient,"Votre espace Tiko est ouvert",
+                        "Connectez-vous avec l’adresse vérifiée lors de l’inscription pour configurer votre organisation.\n\n"
+                        + configuration.publicUrl() + "/access"));
+        return null;
+        });
     }
 
     /**

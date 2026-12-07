@@ -50,9 +50,9 @@ public class InternalEmailController {
     public Map<String, Boolean> send(@PathVariable UUID organizationId, @Valid @RequestBody EmailInput input) {
         String caller = TenantContextHolder.require().subject();
         platform.run(() -> {
-            if (jdbc.sql("SELECT count(*) FROM organization WHERE id = ?").param(organizationId).query(Long.class).single() == 0) {
-                throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
-            }
+            String organizationName = jdbc.sql("SELECT COALESCE(workspace_name, name) FROM organization WHERE id = ?").param(organizationId)
+                    .query(String.class).optional()
+                    .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND"));
             if (input.deliveryId() != null) {
                 if (!"notification-service".equals(caller)) {
                     throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
@@ -61,7 +61,7 @@ public class InternalEmailController {
                         .params(input.deliveryId(), organizationId).update();
                 if (inserted == 0) return;
             }
-            email.send(organizationId, input.recipient(), input.subject(), input.body());
+            email.send(organizationId, organizationName, input.recipient(), input.subject(), input.body());
         });
         return Map.of("queued", true);
     }

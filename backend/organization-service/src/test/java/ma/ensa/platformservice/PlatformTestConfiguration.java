@@ -39,11 +39,11 @@ public class PlatformTestConfiguration {
     @Bean
     @Primary
     EmailSender switchableEmailSender(OutboxEmailSender outbox) {
-        return (organizationId, recipient, subject, body) -> {
+        return (organizationId, senderName, recipient, subject, body) -> {
             if (EMAIL_FAILS.get()) {
                 throw new IllegalStateException("simulated outbox failure");
             }
-            outbox.send(organizationId, recipient, subject, body);
+            outbox.send(organizationId, senderName, recipient, subject, body);
         };
     }
 }

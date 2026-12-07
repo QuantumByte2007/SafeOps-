@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
 import { ArrowRight, Check, CheckCircle2, Clock3, Repeat2, Ticket } from 'lucide-react';
-import { api, type Counter } from '../api';
+import { api, type Counter, type CounterStation } from '../api';
 import { formatTime, useT } from '../i18n';
 import { useApi } from '../shared/use-api';
 import { Button, ErrorNote, LockedBadge, Pill, lowestPlanWith } from '../shared/ui';
@@ -10,22 +9,69 @@ import { hasModule, useOrg } from './OrgSpace';
 export function CounterPage() {
   const t = useT();
   const { sites } = useOrg();
-  const queues = useApi(async () => (await Promise.all(sites.map(site => api.queues(site.id)))).flat(), [sites]);
+  const data = useApi(async () => {
+    const [stations, queues, services] = await Promise.all([
+      api.counterStations(), Promise.all(sites.map(site => api.queues(site.id))).then(parts => parts.flat()), api.organizationServices(),
+    ]);
+    const names = new Map(services.map(service => [service.queueCode, service.name]));
+    return { stations, queues: queues.map(queue => ({ ...queue, name: names.get(queue.publicCode ?? null) ?? queue.name })) };
+  }, [sites]);
+  const occupied = useApi(() => api.occupiedCounters(), []);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') occupied.reload();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [occupied.reload]);
   const [chosen, setChosen] = useState<string | null>(null);
-  const queueId = queues.data?.find(q => q.id === chosen)?.id ?? queues.data?.[0]?.id ?? null;
-  if (queues.error) return <ErrorNote error={queues.error} />;
-  if (!queues.data) return <p className="muted">{t('common.loading')}</p>;
-  if (!queueId) return <div className="soft-card empty-panel"><h2>{t('org.counter.noQueue')}</h2></div>;
-  return <CounterBoard key={queueId} queueId={queueId} onChoose={setChosen} />;
+  const [chosenStation, setChosenStation] = useState<string | null>(null);
+  if (data.error) return <ErrorNote error={data.error} />;
+  if (!data.data) return <p className="muted">{t('common.loading')}</p>;
+  const { stations, queues } = data.data;
+  const legacyQueues = new Set((occupied.data ?? []).filter(row => row.counterId === null).map(row => row.queueId));
+  const legacy = chosenStation === '' && legacyQueues.size > 0;
+  const station = legacy ? undefined : stations.find(row => row.id === chosenStation) ??
+    stations.find(row => row.active && !row.maintenance && row.queueIds.length) ?? stations[0];
+  const currentQueue = station ? occupied.data?.find(row => row.counterId === station.id)?.queueId : undefined;
+  const compatible = queues.filter(queue => {
+    const id = Number(queue.id);
+    if (legacy) return legacyQueues.has(id);
+    return !station || station.queueIds.includes(id) || currentQueue === id;
+  });
+  const queueId = compatible.find(queue => Number(queue.id) === currentQueue)?.id ??
+    compatible.find(queue => queue.id === chosen)?.id ?? compatible[0]?.id;
+
+  return <>
+    <ErrorNote error={occupied.error} />
+    {stations.length > 0 && <div className="counter-status soft-card">
+      <label>{t('org.counter.station')} <select className="plain-select" value={station?.id ?? ''}
+        onChange={event => { setChosenStation(event.target.value); setChosen(null); }}>
+        {legacyQueues.size > 0 && <option value="">{t('org.counter.legacyCalls')}</option>}
+        {stations.map(row => <option value={row.id} key={row.id}>{row.name} · {row.code}
+          {row.maintenance ? ' · ' + t('org.resources.maintenance') : !row.active ? ' · ' + t('org.resources.inactive') : ''}
+        </option>)}
+      </select></label>
+    </div>}
+    {queueId ? <CounterBoard key={station?.id + ':' + queueId} queueId={queueId} station={station}
+      queues={compatible} onChoose={setChosen} lockedQueue={currentQueue !== undefined} legacy={legacy} /> :
+      <div className="soft-card empty-panel"><h2>{t(station ? 'org.counter.noStationQueue' : 'org.counter.noQueue')}</h2></div>}
+  </>;
 }
 
-function CounterBoard({ queueId, onChoose }: { queueId: string; onChoose: (id: string) => void }) {
+function CounterBoard({ queueId, station, queues, onChoose, lockedQueue, legacy }: {
+  queueId: string; station?: CounterStation; queues: { id: string; name: string }[]; onChoose: (id: string) => void; lockedQueue: boolean; legacy: boolean;
+}) {
   const t = useT();
   const { session, plans } = useOrg();
-  const board = useApi(() => api.counter(queueId), [queueId]);
+  const board = useApi(() => api.counter(queueId, station?.id), [queueId, station?.id]);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') board.reload();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [board.reload]);
   const [error, setError] = useState<unknown>(null);
   const [transferTo, setTransferTo] = useState('');
-  const [showCheckIn, setShowCheckIn] = useState(false);
   const run = (action: Promise<Counter>) => { setError(null); action.catch(setError); };
   const c = board.data;
   if (board.error) return <ErrorNote error={board.error} />;
@@ -34,27 +80,23 @@ function CounterBoard({ queueId, onChoose }: { queueId: string; onChoose: (id: s
   const current = c.current;
   const next = c.waiting[0];
   const canTransfer = hasModule(session, 'TICKET_TRANSFER');
-  const allQueues = [c.queue, ...c.otherQueues].sort((a, b) => a.name.localeCompare(b.name));
+  const available = !legacy && (!station || (station.active && !station.maintenance));
 
   return (
     <>
       <div className="counter-status soft-card">
         <span className={`counter-light ${open ? 'opened' : ''}`} />
-        <div><b>{c.queue.counter}</b><small>{t(open ? 'org.counter.openHint' : 'org.counter.closedHint')}</small></div>
+        <div><b>{station?.name ?? c.queue.counter}</b><small>{t(open ? 'org.counter.queueOpenHint' : 'org.counter.queueClosedHint')}</small></div>
         <div className="counter-actions">
-          <select aria-label={t('org.counter.queue')} value={queueId} onChange={e => onChoose(e.target.value)} className="plain-select">
-            {allQueues.map(q => <option key={q.id} value={q.id}>{q.name}</option>)}
+          <select aria-label={t('org.counter.queue')} value={queueId} disabled={lockedQueue} onChange={e => onChoose(e.target.value)} className="plain-select">
+            {queues.map(q => <option key={q.id} value={q.id}>{q.name}</option>)}
           </select>
-          <Button kind={open ? 'light' : 'teal'} onClick={() => run(api.setQueueOpen(queueId, !open))}>{t(open ? 'org.counter.close' : 'org.counter.open')}</Button>
+          <Button kind={open ? 'light' : 'teal'} onClick={() => run(api.setQueueOpen(queueId, !open))}>{t(open ? 'org.counter.queueClose' : 'org.counter.queueOpen')}</Button>
         </div>
       </div>
       <ErrorNote error={error} />
-      {open && <Button kind="light" onClick={() => setShowCheckIn(visible => !visible)}>
-        {t(showCheckIn ? 'org.counter.hideArrival' : 'org.counter.showArrival')}
-      </Button>}
-      {open && showCheckIn && <ArrivalDisplay queueId={queueId} />}
-      {!open ? (
-        <div className="empty-counter"><div className="counter-empty-icon"><Ticket size={26} /></div><h2>{t('org.counter.closedTitle')}</h2><p>{t('org.counter.closedText')}</p></div>
+      {!open && !current ? (
+        <div className="empty-counter"><div className="counter-empty-icon"><Ticket size={26} /></div><h2>{t('org.counter.queueClosedHint')}</h2></div>
       ) : (
         <div className="counter-grid">
           <section className="current-customer soft-card">
@@ -89,7 +131,7 @@ function CounterBoard({ queueId, onChoose }: { queueId: string; onChoose: (id: s
                 <CheckCircle2 size={24} />
                 <h3>{t('org.counter.nobody')}</h3>
                 <p>{next ? t('org.counter.ready', { code: next.code }) : t('org.counter.noneWaiting')}</p>
-                {next && <Button kind="teal" onClick={() => run(api.callNext(queueId))}>{t('org.counter.call', { code: next.code })} <ArrowRight size={15} /></Button>}
+                {next && <Button kind="teal" disabled={!available || !open} onClick={() => run(api.callNext(queueId, station?.id))}>{t('org.counter.call', { code: next.code })} <ArrowRight size={15} /></Button>}
               </div>
             )}
           </section>
@@ -104,20 +146,4 @@ function CounterBoard({ queueId, onChoose }: { queueId: string; onChoose: (id: s
       )}
     </>
   );
-}
-
-function ArrivalDisplay({ queueId }: { queueId: string }) {
-  const t = useT();
-  const { data, error, reload } = useApi(() => api.checkInCode(queueId), [queueId]);
-  useEffect(() => {
-    const timer = window.setInterval(reload, 45000);
-    return () => window.clearInterval(timer);
-  }, [reload]);
-
-  return <div className="soft-card book-card">
-    <p>{t('org.counter.arrivalInstructions')}</p>
-    {data && <QRCodeSVG className="qr-box" size={220} marginSize={4}
-      value={new URL('/arrival/' + data.proof, window.location.origin).href} />}
-    <ErrorNote error={error} />
-  </div>;
 }

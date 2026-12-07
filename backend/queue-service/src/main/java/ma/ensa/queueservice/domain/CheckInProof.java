@@ -15,14 +15,25 @@ import java.util.Base64;
 public class CheckInProof {
     private static final long VALIDITY_SECONDS = 90;
     private final SecretKeySpec key;
+    private final ma.ensa.tiko.context.OrganizationArrivalProof organizationProof;
 
     public CheckInProof(@Value("${tiko.context.key}") String key) {
         this.key = new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+        this.organizationProof = new ma.ensa.tiko.context.OrganizationArrivalProof(key);
     }
 
     String issue(Long queueId, Instant now) {
         long expiresAt = now.getEpochSecond() + VALIDITY_SECONDS;
         return expiresAt + "." + signature(queueId, expiresAt);
+    }
+
+    boolean valid(String organizationId, Long queueId, String proof, Instant now) {
+        if (proof == null || !proof.startsWith("o.")) return valid(queueId, proof, now);
+        try {
+            return organizationProof.valid(java.util.UUID.fromString(organizationId), proof, now);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     boolean valid(Long queueId, String proof, Instant now) {

@@ -13,6 +13,7 @@ import {
   type Appointment, type Checkout, type Counter, type Dashboard, type OnboardingInput, type OrgStatus, type OrgType,
   type Plan, type PlanCode, type Queue, type QueueInput, type Session, type SignupDraft, type Site, type SiteInput,
   type StaffInput, type StaffMember, type Ticket, type WorkspaceSettings,
+  type ServiceDefinition, type CounterDefinition, type CounterStation, type CounterLinks, type OccupiedCounter, type AgentDesk, type AgentAssignments, type WorkspaceAgent,
 } from './api';
 import { http, serverChanged } from './http';
 import { dayOf, today as todayInCasablanca } from './clock';
@@ -49,19 +50,32 @@ export type LiveAppointment = {
   ticketId: string | null;
   serviceName: string | null;
 };
-export type LiveSlots = { queueName: string; available: string[] };
+export type LiveSlots = { queueName: string; available: string[]; color?: string };
 
-export type LiveQueue = Pick<Queue, 'open' | 'waiting' | 'estimatedWaitMinutes'> & {
-  code: string; available: boolean; queueName: string;
+export type LiveQueue = Pick<Queue, 'open' | 'waiting'> & {
+  estimatedWaitMinutes: number | null;
+  code: string; available: boolean; queueName: string; appointmentEnabled?: boolean; arrivalRequired?: boolean; color?: string;
 };
 export type LiveTicket = Pick<Ticket, 'id' | 'code' | 'status' | 'queueName' | 'counter' | 'position' |
-  'estimatedWaitMinutes' | 'createdAt' | 'calledAt' | 'readOnly'> & { departedAt: string | null };
+  'createdAt' | 'calledAt' | 'readOnly'> & { estimatedWaitMinutes: number | null; departedAt: string | null; callExpiresAt?: string | null; estimatedAt?: string | null };
 
 const publicRequest = { auth: false };
+export type TenantDomain = { host: string | null; state: string; dnsName: string | null; dnsValue: string | null };
+export const tenantDomain = () => http<TenantDomain>('GET','/api/platform/workspace/domain');
+export const saveTenantDomain = (host: string) => http<TenantDomain>('PUT','/api/platform/workspace/domain',{host});
+export const verifyTenantDomain = () => http<TenantDomain>('POST','/api/platform/workspace/domain/verify');
+export const removeTenantDomain = () => http<void>('DELETE','/api/platform/workspace/domain');
+export const tenantAtHost = () => http<{ tenantId: string; slug: string }>('GET', '/api/public/tenant', undefined, publicRequest);
+export const myAccess = () => http<{ organizationId: string; name: string; role: string }[]>('GET', '/api/platform/access');
+export const acceptInvite = (token: string) => http<{ organizationId: string; role: string }>('POST', '/api/platform/invitations/accept', { token });
+export const sendStaffInvite = (input: StaffInput) => http<void>('POST', '/api/platform/workspace/invitations', input);
+export type WorkspaceAddress = { handle: string; url: string | null };
+export const workspaceAddress = () => http<WorkspaceAddress>('GET', '/api/platform/workspace/address');
+export const saveWorkspaceAddress = (handle: string) => http<WorkspaceAddress>('PUT', '/api/platform/workspace/address', { handle });
 export const publicWorkspace = (slug: string) =>
   http<Omit<WorkspaceSettings, 'tenantSlug'>>('GET', '/api/public/organizations/' + encodeURIComponent(slug), undefined, publicRequest);
 export const publicWorkspaceQueues = (slug: string) =>
-  http<{ code: string; name: string; open: boolean }[]>('GET',
+  http<{ code: string; name: string; open: boolean; appointmentEnabled?: boolean }[]>('GET',
     '/api/public/organizations/' + encodeURIComponent(slug) + '/queues', undefined, publicRequest);
 const bookingsPath = '/api/public/appointments';
 const citizenAppointments = '/api/citizen/appointments';
@@ -69,6 +83,8 @@ export const citizenMe = () => http<{ email: string }>('GET', '/api/citizen/me')
 export const citizenBookings = () => http<LiveAppointment[]>('GET', citizenAppointments);
 export const bookAsCitizen = (code: string, input: { startsAt: string; name: string; email: string; reason: string }) =>
   http<LiveAppointment>('POST', citizenAppointments + '/queues/' + encodeURIComponent(code), input);
+export const citizenBookingSlots = (id: string, day: string) => http<LiveSlots>('GET', citizenAppointments + '/' + encodeURIComponent(id) + '/slots?day=' + encodeURIComponent(day));
+export const rescheduleCitizenBooking = (id: string, startsAt: string) => http<LiveAppointment>('POST', citizenAppointments + '/' + encodeURIComponent(id) + '/reschedule', { startsAt });
 export const cancelCitizenBooking = (id: string) =>
   http<LiveAppointment>('POST', citizenAppointments + '/' + encodeURIComponent(id) + '/cancel');
 export const checkInCitizenBooking = (id: string, proof: string) =>
@@ -83,12 +99,17 @@ export const cancelLiveAppointment = (token: string) =>
   http<LiveAppointment>('POST', bookingsPath + '/' + encodeURIComponent(token) + '/cancel', undefined, publicRequest);
 export const checkIn = (token: string, proof: string) =>
   http<LiveAppointment>('POST', bookingsPath + '/' + encodeURIComponent(token) + '/check-in', { proof }, publicRequest);
+export const organizationArrivalCode = () =>
+  http<{ proof: string; lifetimeSeconds: number; tenantSlug: string; address?: string | null }>('GET', '/api/platform/workspace/arrival-code');
 export const checkInCode = (queueId: string) =>
   http<{ proof: string }>('GET', '/api/queues/' + encodeURIComponent(queueId) + '/check-in-code');
 export const liveQueue = (code: string) =>
   http<LiveQueue>('GET', `/api/public/queues/${encodeURIComponent(code)}`, undefined, publicRequest);
-export const takeLiveTicket = (code: string, name: string, email: string) =>
-  http<LiveTicket>('POST', `/api/public/queues/${encodeURIComponent(code)}/tickets`, { name, email }, publicRequest);
+export const citizenTickets = () => http<{id:string;code:string;status:string;createdAt:string}[]>('GET','/api/citizen/tickets');
+export const takeCitizenTicket = (code:string,name:string,proof:string|undefined,requestId:string) =>
+  http<LiveTicket>('POST','/api/citizen/tickets/'+encodeURIComponent(code),{name,proof,requestId});
+export const takeLiveTicket = (code: string, name: string, email: string, proof?: string, requestId?: string) =>
+  http<LiveTicket>('POST', `/api/public/queues/${encodeURIComponent(code)}/tickets`, { name, email, proof, requestId }, publicRequest);
 export const liveTicket = (id: string) =>
   http<LiveTicket>('GET', `/api/public/tickets/${encodeURIComponent(id)}`, undefined, publicRequest);
 export const cancelLiveTicket = (id: string) =>
@@ -104,6 +125,21 @@ export async function session(): Promise<Session> {
   return { user: me.user, org: me.org, plan: plan(me.plan), billing: me.billing ?? { notice: 'NONE', dueDate: null, suspendOn: null } };
 }
 
+const resourcesPath = '/api/platform/workspace';
+export const ensureServiceQueue = (id: string) => http<ServiceDefinition>('POST', resourcesPath + '/services/' + encodeURIComponent(id) + '/queue');
+export const organizationServices = () => http<ServiceDefinition[]>('GET', resourcesPath + '/services');
+export const saveOrganizationService = (id: string | null, data: Omit<ServiceDefinition, 'id'>) =>
+  http<ServiceDefinition>(id ? 'PUT' : 'POST', resourcesPath + '/services' + (id ? '/' + id : ''), data);
+export const deactivateOrganizationService = (id: string) => http<void>('DELETE', resourcesPath + '/services/' + id);
+export const saveCounterLinks = (changes: CounterLinks[]) => http<void>('PUT', resourcesPath + '/counter-links', { changes });
+export const counterStations = () => http<CounterStation[]>('GET', resourcesPath + '/counter-stations');
+export const organizationCounters = () => http<CounterDefinition[]>('GET', resourcesPath + '/counters');
+export const saveOrganizationCounter = (id: string | null, data: Omit<CounterDefinition, 'id'>) =>
+  http<CounterDefinition>(id ? 'PUT' : 'POST', resourcesPath + '/counters' + (id ? '/' + id : ''), data);
+export const deactivateOrganizationCounter = (id: string) => http<void>('DELETE', resourcesPath + '/counters/' + id);
+export const organizationAgents = () => http<WorkspaceAgent[]>('GET', resourcesPath + '/agents');
+export const assignOrganizationAgent = (id: string, data: AgentAssignments) =>
+  http<WorkspaceAgent>('PUT', resourcesPath + '/agents/' + id + '/assignments', data);
 export const workspace = () => http<WorkspaceSettings>('GET', '/api/platform/workspace');
 export const saveWorkspace = (input: Omit<WorkspaceSettings, "tenantSlug">) => http<WorkspaceSettings>('PUT', '/api/platform/workspace', input);
 export const sites = () => http<Site[]>('GET', '/api/platform/sites');
@@ -141,9 +177,32 @@ async function counterView(view: ServerCounter): Promise<Counter> {
   };
 }
 
-export const counter = async (queueId: string) => counterView(await http<ServerCounter>('GET', `/api/queues/${encodeURIComponent(queueId)}/counter`));
+export const startDeskTicket = (id: string) => http<unknown>('POST', '/api/tickets/' + encodeURIComponent(id) + '/start');
+export const finishDeskTicket = (id: string) => http<unknown>('POST', '/api/tickets/' + encodeURIComponent(id) + '/served');
+export const markDeskNoShow = (id: string) => http<unknown>('POST', '/api/tickets/' + encodeURIComponent(id) + '/no-show');
+
+export const assistedAppointmentArrival = (id: string) => http<LiveAppointment>('POST', '/api/appointments/' + encodeURIComponent(id) + '/assisted-arrival');
+
+export const saveResourceHours = (kind: 'counters' | 'services', id: string, opensAt: string | null, closesAt: string | null) =>
+  http<void>('PUT', '/api/platform/workspace/resource-hours/' + kind + '/' + encodeURIComponent(id), { opensAt, closesAt });
+
+export const assistedArrival = (queueCode: string, name: string, requestId: string) =>
+  http<LiveTicket>('POST', '/api/queues/assisted-arrivals', { queueCode, name, requestId });
+
+export const agentDesk = async (counterId?: string, paused?: boolean, release = false): Promise<AgentDesk> => {
+  const desk = await http<Omit<AgentDesk, 'queues'> & { queues: ServerQueue[] }>('POST', '/api/queues/agent-desk', { counterId, paused, release }, { notify: false });
+  return { ...desk, queues: desk.queues.map(queue) };
+};
+
+export const counterPresence = () => http<{ counterId: string; paused: boolean }[]>('GET', '/api/queues/counter-presence');
+
+export const occupiedCounters = () => http<OccupiedCounter[]>('GET', '/api/queues/occupied-counters');
+
+const stationQuery = (counterId?: string) => counterId ? '?counterId=' + encodeURIComponent(counterId) : '';
+
+export const counter = async (queueId: string, counterId?: string) => counterView(await http<ServerCounter>('GET', `/api/queues/${encodeURIComponent(queueId)}/counter${stationQuery(counterId)}`));
 export const setQueueOpen = async (queueId: string, open: boolean) => counterView(await http<ServerCounter>('PUT', `/api/queues/${encodeURIComponent(queueId)}/status`, { open }));
-export const callNext = async (queueId: string) => counterView(await http<ServerCounter>('POST', `/api/queues/${encodeURIComponent(queueId)}/call-next`));
+export const callNext = async (queueId: string, counterId?: string) => counterView(await http<ServerCounter>('POST', `/api/queues/${encodeURIComponent(queueId)}/call-next${stationQuery(counterId)}`));
 export const startService = async (ticketId: string) => counterView(await http<ServerCounter>('POST', '/api/tickets/' + encodeURIComponent(ticketId) + '/start'));
 export const served = async (ticketId: string) => counterView(await http<ServerCounter>('POST', `/api/tickets/${encodeURIComponent(ticketId)}/served`));
 export const noShow = async (ticketId: string) => counterView(await http<ServerCounter>('POST', `/api/tickets/${encodeURIComponent(ticketId)}/no-show`));
@@ -375,10 +434,8 @@ export async function onboarding(input: OnboardingInput): Promise<{ invited: { e
   if (progress.step === 3) return { invited: null };
   let step = progress.step + 1;
   try {
-    const existing = await sites();
     const profile = await workspace();
-    const site = existing.find(item => !item.readOnly) ??
-      await createSite({ name: input.siteName, city: input.city, address: input.address, shortName: '', opensAt: profile.opensAt, closesAt: profile.closesAt });
+    const site = await http<{ id: string }>('POST', '/api/onboarding/workspace');
     if (step === 1) {
       await saveWorkspace({ name: input.siteName, address: input.address, logoUrl: profile.logoUrl, color: profile.color,
         contactEmail: profile.contactEmail, contactPhone: profile.contactPhone, opensAt: profile.opensAt, closesAt: profile.closesAt });
@@ -388,18 +445,18 @@ export async function onboarding(input: OnboardingInput): Promise<{ invited: { e
     if (step === 2) {
       const queueName = input.queueName || 'Accueil';
       const prefix = (input.prefix || 'A').toUpperCase();
-      const existingQueues = await queues(site.id);
-      if (!existingQueues.some(item => item.name === queueName && item.prefix === prefix)) {
-        await createQueue(site.id, { name: queueName, prefix, counter: 'Poste 1', avgServiceMinutes: 5 });
-      }
+      const services = await organizationServices();
+      const existing = services.find(item => item.code === 'ACCUEIL');
+      const service = existing ?? await saveOrganizationService(null, { code: 'ACCUEIL', name: queueName, prefix,
+        description: '', durationMinutes: 15, active: true, appointmentEnabled: true, walkInEnabled: true, queueCode: null });
+      if (!service.queueCode) await ensureServiceQueue(service.id);
       await saveProgress(step);
       step++;
     }
     const email = input.inviteEmail.trim().toLowerCase();
     let invited: { email: string; temporaryPassword: string } | null = null;
     if (email && !(await staff()).some(member => member.email.toLowerCase() === email)) {
-      const invitation = await inviteStaff({ name: email.split('@')[0], email, role: 'AGENT', siteIds: [site.id] });
-      invited = { email: invitation.member.email, temporaryPassword: invitation.temporaryPassword };
+      await sendStaffInvite({ name: email.split('@')[0], email, role: 'AGENT', siteIds: [site.id] });
     }
     await saveProgress(step);
     return { invited };

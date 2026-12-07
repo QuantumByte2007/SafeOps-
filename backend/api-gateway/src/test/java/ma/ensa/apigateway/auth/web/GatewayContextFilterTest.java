@@ -44,12 +44,25 @@ class GatewayContextFilterTest {
     final TokenAuthenticator tokens = mock(TokenAuthenticator.class);
     final AtomicReference<String> askedOrganization = new AtomicReference<>();
     boolean platformDown;
-    final CallerContextResolver platform = (user, organization) -> {
-        if (platformDown) {
-            throw new CallerContextResolver.PlatformUnavailableException("down", null);
+    /** The citizen's enrolment with the organization (citizen_membership, read on every request). */
+    boolean enrolled = true;
+    final CallerContextResolver platform = new CallerContextResolver() {
+        @Override
+        public TenantContext resolve(AuthenticatedUser user, String organization) {
+            if (platformDown) {
+                throw new CallerContextResolver.PlatformUnavailableException("down", null);
+            }
+            askedOrganization.set(organization);
+            return FROM_PLATFORM;
         }
-        askedOrganization.set(organization);
-        return FROM_PLATFORM;
+
+        @Override
+        public boolean citizenMembership(TenantContext citizen, boolean enroll) {
+            if (platformDown) {
+                throw new CallerContextResolver.PlatformUnavailableException("down", null);
+            }
+            return enrolled;
+        }
     };
 
     JwtAuthenticationFilter filter() {
@@ -72,7 +85,7 @@ class GatewayContextFilterTest {
         request.addHeader("X-Auth-Site-Ids", "site-b1");
         request.addHeader("X-Auth-Signature", "made-up");
         request.addHeader("X-Auth-Timestamp", "1");
-        request.addHeader("X-Tiko-Organization", "org-a");
+        request.addHeader("X-Tiko-Organization", path.startsWith("/api/citizen/") ? "d2df915e-c0b7-4d3b-904b-ee868d18ba63" : "org-a");
         MockHttpServletResponse response = new MockHttpServletResponse();
         AtomicReference<HttpServletRequest> downstream = new AtomicReference<>();
         filter().doFilter(request, response, new MockFilterChain() {
@@ -108,17 +121,31 @@ class GatewayContextFilterTest {
     }
 
     @Test
-    void aCitizenRequestSignsOnlyTheVerifiedIdentity() throws Exception {
+    void aCitizenRequestSignsTheVerifiedIdentityAndScope() throws Exception {
         when(tokens.authenticate("good")).thenReturn(USER);
-        platformDown = true;
         Forwarded forwarded = call("GET", "/api/citizen/me", "good");
         assertThat(forwarded.status()).isEqualTo(200);
         TenantContext citizen = signer.verify(forwarded.downstream()::getHeader, "GET", "/api/citizen/me");
         assertThat(citizen.subject()).isEqualTo(USER.subject());
         assertThat(citizen.role()).isEqualTo(TenantContext.CITIZEN);
-        assertThat(citizen.organizationId()).isEmpty();
+        assertThat(citizen.organizationId()).isEqualTo("d2df915e-c0b7-4d3b-904b-ee868d18ba63");
         assertThat(citizen.siteIds()).isEmpty();
         assertThat(citizen.modules()).isEmpty();
+        assertThat(askedOrganization.get()).as("a citizen is never resolved as staff").isNull();
+    }
+
+    @Test
+    void aCitizenWhoDidNotEnrolWithTheOrganizationIsStopped() throws Exception {
+        when(tokens.authenticate("good")).thenReturn(USER);
+        enrolled = false;
+        Forwarded refused = call("GET", "/api/citizen/appointments", "good");
+        assertThat(refused.status()).isEqualTo(403);
+        assertThat(refused.body()).contains("ENROLLMENT_REQUIRED");
+        assertThat(refused.downstream()).isNull();
+        platformDown = true;
+        Forwarded down = call("GET", "/api/citizen/appointments", "good");
+        assertThat(down.status()).isEqualTo(503);
+        assertThat(down.downstream()).isNull();
     }
 
     @Test

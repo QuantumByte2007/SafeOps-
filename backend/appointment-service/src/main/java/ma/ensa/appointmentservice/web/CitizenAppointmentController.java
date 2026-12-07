@@ -39,6 +39,20 @@ public class CitizenAppointmentController {
     }
 
     @Module(Module.NONE)
+    @GetMapping("/{id}/slots")
+    public PublicBookingController.Slots slots(@PathVariable UUID id, @org.springframework.web.bind.annotation.RequestParam java.time.LocalDate day) {
+        return bookings.slotsOwned(id, day);
+    }
+
+    public record Reschedule(@jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Future java.time.Instant startsAt) {}
+
+    @Module(Module.NONE)
+    @PostMapping("/{id}/reschedule")
+    public PublicBookingController.PublicAppointment reschedule(@PathVariable UUID id, @Valid @RequestBody Reschedule input) {
+        return bookings.rescheduleOwned(id, input.startsAt());
+    }
+
+    @Module(Module.NONE)
     @PostMapping("/{id}/cancel")
     public PublicBookingController.PublicAppointment cancel(@PathVariable UUID id) {
         return bookings.cancelOwned(id);

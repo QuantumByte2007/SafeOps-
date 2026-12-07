@@ -21,7 +21,7 @@ export function StaffLogin() {
           <div className="label">{t('org.eyebrow')}</div>
           <h2>{t('login.title')}</h2>
           <p className="muted">{t('login.text')}</p>
-          <button className="btn-dark form-submit" onClick={() => login('/app/dashboard')} data-testid="button-login">{t('login.enter')} <ArrowRight size={16} /></button>
+          <button className="btn-dark form-submit" onClick={() => login('/access')} data-testid="button-login">{t('login.enter')} <ArrowRight size={16} /></button>
           <div className="auth-signup">{t('login.noAccount')} <Link href="/signup">{t('login.signup')}</Link></div>
         </div>
       </section>

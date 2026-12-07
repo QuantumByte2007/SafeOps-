@@ -20,12 +20,14 @@ export function serverChanged() {
 }
 
 /** text: the answer is returned as text (a CSV export), not parsed as JSON. */
-type Options = { auth?: boolean; headers?: Record<string, string>; text?: boolean };
+type Options = { notify?: boolean; auth?: boolean; headers?: Record<string, string>; text?: boolean };
 
 export async function http<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, options: Options = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: options.text ? 'text/csv, application/json' : 'application/json', ...options.headers };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (options.auth !== false) {
+    const selected = sessionStorage.getItem(path.startsWith('/api/citizen/') ? 'tiko.citizen-tenant' : 'tiko.staff-tenant');
+    if (selected && !headers['X-Tiko-Organization']) headers['X-Tiko-Organization'] = selected;
     const token = await accessToken();
     if (!token) throw new ApiError(401, 'UNAUTHENTICATED');
     headers.Authorization = `Bearer ${token}`;
@@ -45,7 +47,7 @@ export async function http<T>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: s
     }
     throw new ApiError(response.status, toErrorCode(response.status, code));
   }
-  if (method !== 'GET') serverChanged();
+  if (method !== 'GET' && options.notify !== false) serverChanged();
   const text = response.status === 204 ? '' : await response.text();
   if (options.text) return text as T;
   return (text ? JSON.parse(text) : undefined) as T;

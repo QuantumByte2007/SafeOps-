@@ -81,6 +81,9 @@ public class QueueFeatures {
         }
         Ticket ticket = tickets.findByIdForUpdate(ticketId).orElseThrow(QueueFeatures::notFound);
         ServiceQueue from = ticket.getQueue();
+        if (ticket.getCallExpiresAt() != null && ticket.getStatus() == TicketStatus.CALLED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "COUNTER_OCCUPIED");
+        }
         if (!fromId.equals(from.getId())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "TICKET_MOVED");
         }
@@ -88,7 +91,7 @@ public class QueueFeatures {
         tickets.flush();
         notifySoon(from);
         notifySoon(target);
-        return counters.counter(from.getId());
+        return counters.counterAfterTransfer(from);
     }
 
     // ---------------------------------------------------------------- "bientôt votre tour" (REMINDERS)
@@ -113,7 +116,7 @@ public class QueueFeatures {
                 emails.send(t.getOrganizationId(), t.getCustomerEmail(), "Bientôt votre tour - " + t.getCode(),
                         "Bonjour,\n\nVotre ticket " + t.getCode() + " (" + queue.getName() + ") sera appelé bientôt : "
                                 + (i == 0 ? "vous êtes le prochain." : i + " personne(s) avant vous.")
-                                + "\nMerci de vous rapprocher du guichet " + queue.getCounter() + ".");
+                                + "\nLe nom du guichet sera indique pendant l'appel.");
                 t.markSoonNotified();
             } catch (RuntimeException e) {
                 log.warn("'bientôt votre tour' not sent for ticket {}: {}", t.getId(), e.getMessage());

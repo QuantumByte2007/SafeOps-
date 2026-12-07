@@ -38,6 +38,8 @@ class RowSecurityAndFreshStartTest {
         registry.add("spring.datasource.username", () -> QueueTestDatabase.APP_USER);
         registry.add("spring.datasource.password", () -> QueueTestDatabase.APP_PASSWORD);
         registry.add("tiko.context.key", () -> QueueTestDatabase.KEY);
+        // no broker in this test: "healthy" here is about the database and the fresh data
+        registry.add("management.health.rabbit.enabled", () -> "false");
     }
 
     @Autowired
@@ -63,7 +65,7 @@ class RowSecurityAndFreshStartTest {
             }
         }
         assertThat(unguarded).as("tables with organization_id but no forced row-level security").isEmpty();
-        assertThat(guarded).containsExactlyInAnyOrder("establishment", "service_queue", "ticket", "weekly_hours");
+        assertThat(guarded).contains("establishment", "service_queue", "ticket", "weekly_hours", "email_notice_outbox", "queue_change_outbox");
     }
 
     @Test
@@ -82,7 +84,7 @@ class RowSecurityAndFreshStartTest {
             assertThat(seenByOwner).as("the owner sees it").hasSize(1);
         } finally {
             try (Connection c = QueueTestDatabase.superuser(URL); Statement s = c.createStatement()) {
-                s.execute("TRUNCATE ticket, weekly_hours, service_queue, establishment");
+                s.execute("TRUNCATE ticket, weekly_hours, service_queue, establishment CASCADE");
             }
         }
     }

@@ -23,6 +23,8 @@ public interface AppointmentRepository extends JpaRepository<Appointment, UUID> 
         String getSiteId();
     }
 
+    Optional<BookingLocation> findLocationById(UUID id);
+
     Optional<BookingLocation> findLocationByBookingToken(UUID bookingToken);
 
     Optional<BookingLocation> findLocationByLegacyManageHash(String hash);
@@ -33,6 +35,9 @@ public interface AppointmentRepository extends JpaRepository<Appointment, UUID> 
 
     List<Appointment> findByQueueIdAndStatusAndStartsAtGreaterThanEqualAndStartsAtLessThan(
             Long queueId, AppointmentStatus status, java.time.Instant from, java.time.Instant to);
+
+    List<Appointment> findByStatusAndStartsAtGreaterThanEqualAndStartsAtLessThan(
+            AppointmentStatus status, java.time.Instant from, java.time.Instant to);
 
     List<Appointment> findBySiteIdOrderByStartsAtAsc(String siteId);
 

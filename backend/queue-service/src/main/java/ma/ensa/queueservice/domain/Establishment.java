@@ -26,6 +26,8 @@ public class Establishment {
     @Column(nullable = false)
     private boolean active = true;
 
+    private boolean bookingScheduleConfigured;
+
     protected Establishment() {
     }
 
@@ -38,5 +40,7 @@ public class Establishment {
     public String getId() { return id; }
     public String getOrganizationId() { return organizationId; }
     public String getSiteId() { return siteId; }
+    boolean hasBookingSchedule() { return bookingScheduleConfigured; }
+    void markBookingScheduleConfigured() { bookingScheduleConfigured = true; }
     public boolean isActive() { return active; }
 }

@@ -9,7 +9,8 @@ const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 
 
 /** The Casablanca day of a moment (default: now), as yyyy-mm-dd. */
 export function dayOf(moment: Date | string | number = Date.now()): string {
-  return dayFormat.format(new Date(moment));
+  const parts = Object.fromEntries(dayFormat.formatToParts(new Date(moment)).map(part => [part.type, part.value]));
+  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 export const today = () => dayOf();
