@@ -10,7 +10,6 @@
     <modules>
         <module>tiko-context</module>
         <module>api-gateway</module>
-        <module>platform-service</module>
         <module>onboarding-service</module>
         <module>queue-service</module>
         <module>eureka-server</module>
