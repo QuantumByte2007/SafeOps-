@@ -10,11 +10,15 @@
     <modules>
         <module>tiko-context</module>
         <module>api-gateway</module>
-        <module>onboarding-service</module>
-        <module>queue-service</module>
-        <module>eureka-server</module>
-        <module>config-service</module>
         <module>appointment-service</module>
-        <!-- + the remaining services under backend/ -->
+        <module>notification-service</module>
+        <module>estimation-service</module>
+        <module>user-service</module>
+        <module>ticket-service</module>
+        <module>config-service</module>
+        <module>eureka-server</module>
+        <module>onboarding-service</module>
+        <module>organization-service</module>
+        <module>queue-service</module>
     </modules>
 </project>
