@@ -5,11 +5,11 @@ on:
     branches:
       - main
       - feature1
+      - feature/test
   pull_request:
     branches:
       - main
       - feature1
-      - feature/test
   workflow_dispatch: 
 permissions:
   contents: read
