@@ -1,0 +1,10 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Faux positifs connus"
+regexes = [
+    '''a-test-key-that-is-long-enough-1234567890''',
+    '''QuantumByte2007_SafeOps''',
+    '''\$SONAR_TOKEN:''',
+]
