@@ -102,3 +102,30 @@ jobs:
           build-args: |
             service=${{ matrix.service }}
           tags: ghcr.io/${{ steps.lower.outputs.owner }}/safeops:${{ matrix.service }}-latest
+
+  sonar-job:
+    if: github.event_name == 'push'
+    name: sast-job
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+          cache-dependency-path: backend/**/pom.xml
+
+      - name: Compile all modules & push report to Sonar
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          mvn -B -f backend/pom.xml test-compile \
+            org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+            -Dsonar.organization=quantumbyte2007 \
+            -Dsonar.projectKey=QuantumByte2007_SafeOps \
+            -Dsonar.maven.scanAll=true \
+            "-Dsonar.exclusions=**/node_modules/**,**/target/**"
