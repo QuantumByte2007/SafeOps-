@@ -7,4 +7,6 @@ regexes = [
     '''a-test-key-that-is-long-enough-1234567890''',
     '''QuantumByte2007_SafeOps''',
     '''\$SONAR_TOKEN:''',
+    '''ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789''',
+    '''keycloak.client-secret=KTjFAUnxFLKklMWVZBpTguNBKUN1dcmq''',
 ]
