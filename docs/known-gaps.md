@@ -1,6 +1,6 @@
 # Known gaps
 
-État vérifié le 2026-12-07 avec `scripts/e2e/scenario.py` (127 vérifications) et dans le navigateur.
+État vérifié le 2026-12-07 avec `scripts/e2e/scenario.py` (130 vérifications) et dans le navigateur.
 
 ## Fonctionnel
 

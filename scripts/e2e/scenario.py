@@ -230,6 +230,9 @@ def main() -> int:
     c.check("agent opens the desk on G1", 200, status)
     current = (desk or {}).get("current") or {}
     c.check("the appointment ticket is assigned to the desk", ticket_id, current.get("id"))
+    _, waiting = anonymous.get(f"/api/public/tickets/{second}")
+    c.check("with an agent at an open desk, the waiting ticket gets a wait estimate", True,
+            isinstance((waiting or {}).get("estimatedWaitMinutes"), int))
     _, followed = anonymous.get(f"/api/public/tickets/{ticket_id}")
     c.check("the citizen sees the call and the counter", ("CALLED", True),
             ((followed or {}).get("status"), bool((followed or {}).get("counter"))))
@@ -253,6 +256,8 @@ def main() -> int:
                                                                   "requestId": str(uuid.uuid4())})[1].get("id")
     _, desk = agent.post("/api/queues/agent-desk", {"counterId": counters[0], "paused": True, "release": False})
     c.check("no assignment while paused", None, (desk or {}).get("current"))
+    c.check("no estimate while the only desk is paused", None,
+            (anonymous.get(f"/api/public/tickets/{third}")[1] or {}).get("estimatedWaitMinutes"))
     _, desk = agent.post("/api/queues/agent-desk", {"counterId": counters[0], "paused": False, "release": False})
     c.check("resuming assigns the waiting ticket", third, ((desk or {}).get("current") or {}).get("id"))
     # an unanswered call expires (the delay is shortened here instead of waiting two minutes)
@@ -337,6 +342,7 @@ def main() -> int:
     c.check("the citizen books at A from A's address", 201, status)
     c.check("the booking is in the citizen's space", True,
             any(x["id"] == (booked or {}).get("id") for x in resident.get("/api/citizen/appointments")[1] or []))
+    admin_b = Api(login(B["email"], PASSWORD))  # access tokens last 5 minutes: a fresh one, so the refusal is about the address
     c.check("staff of B is refused on A's address", 403, Api(admin_b.token, host=host).get("/api/platform/workspace/services")[0])
 
     # role mirror: tenants/<handle>/CITIZEN holds the enrolled citizen
