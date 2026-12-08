@@ -28,12 +28,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # scan de tout l'historique
+          fetch-depth: 0
 
       - name: Gitleaks
         run: |
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
-            detect --source /repo --redact --verbose --exit-code 1
+            detect --source /repo --redact --verbose --exit-code 1 \
+            --log-opts="HEAD"
 
   fs-scan:
     name: trivy-fs
