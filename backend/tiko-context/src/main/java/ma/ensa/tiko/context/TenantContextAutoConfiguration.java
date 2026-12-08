@@ -100,6 +100,13 @@ public class TenantContextAutoConfiguration {
         return new HttpOrganizationEmails(signer, platformUrl, serviceName);
     }
 
+    @Bean
+    @ConditionalOnProperty(name = "tiko.platform.url")
+    @org.springframework.boot.autoconfigure.condition.ConditionalOnExpression("!${tiko.notifications.rabbit-enabled:false}")
+    OrganizationEmailNoticeListener organizationEmailNoticeListener(OrganizationEmails emails) {
+        return new OrganizationEmailNoticeListener(emails);
+    }
+
     /** The shared module check on every endpoint annotated with {@link Module}. */
     @Bean
     @ConditionalOnClass(name = "org.springframework.web.servlet.DispatcherServlet")

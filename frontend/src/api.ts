@@ -83,7 +83,9 @@ export type Queue = {
 };
 export type QueueInput = Pick<Queue, 'name' | 'prefix' | 'counter' | 'avgServiceMinutes'>;
 
-export type TicketStatus = 'WAITING' | 'CALLED' | 'SERVED' | 'NO_SHOW' | 'CANCELLED';
+export type { LiveAppointment, LiveQueue, LiveTicket, WeeklyHours } from './api-server';
+
+export type TicketStatus = 'WAITING' | 'CALLED' | 'IN_SERVICE' | 'SERVED' | 'NO_SHOW' | 'CANCELLED';
 export type Ticket = {
   id: string; code: string; status: TicketStatus; queueId: string; queueName: string; counter: string;
   siteId: string; siteName: string; shortName: string; color: string; tint: string; orgType: OrgType;
@@ -155,6 +157,25 @@ export type BillingOverview = {
 };
 
 /** servedToday is null when the server does not count it (yet). */
+export type ServiceDefinition = {
+  id: string; code: string; name: string; description: string; prefix: string;
+  durationMinutes: number; appointmentEnabled: boolean; walkInEnabled: boolean; active: boolean; queueCode: string | null;
+} & ResourceHours;
+export type ResourceHours = { opensAt?: string | null; closesAt?: string | null };
+export type CounterDefinition = { id: string; code: string; name: string; active: boolean; maintenance: boolean; serviceIds: string[] } & ResourceHours;
+export type CounterLinks = { counterId: string; previous: string[]; desired: string[] };
+export type DeskTicket = { id: string; code: string; serviceName: string; customerName?: string; status: TicketStatus; serviceStartedAt?: string; callExpiresAt?: string };
+export type AgentDesk = { state: 'CLOSED' | 'AVAILABLE' | 'RESERVED' | 'BUSY' | 'PAUSED' | 'UNAVAILABLE'; counterId: string | null; current: DeskTicket | null; queues: Queue[]; history: DeskTicket[]; checkedAt: string };
+export type OccupiedCounter = { queueId: number; counterId: string | null; serviceName: string; code: string; status: 'CALLED' | 'IN_SERVICE'; calledAt?: string; serviceStartedAt?: string };
+export type CounterStation = Omit<CounterDefinition, 'serviceIds'> & { queueIds: number[]; serviceIds: string[] };
+export type AgentAssignments = { serviceIds: string[]; counterIds: string[] };
+export type WorkspaceAgent = { id: string; name: string; active: boolean; assignments: AgentAssignments };
+
+export type WorkspaceSettings = {
+  name: string; logoUrl: string; color: string; contactEmail: string;
+  contactPhone: string; address: string; opensAt: string; closesAt: string; tenantSlug: string;
+};
+
 export type Dashboard = { waiting: number; servedToday: number | null; appointmentsToday: number; openQueues: number };
 
 /** amountMinor: the pro rata charged now (upgrade), or the new monthly price (downgrade); null = to be confirmed. */
@@ -209,13 +230,13 @@ export type Scenario = { plan: PlanCode; status: OrgStatus; suspensionReason: Su
 
 /** Same shape the real server will use: an HTTP status and a stable code the screens translate. */
 export const ERROR_CODES = [
-  'MODULE_LOCKED', 'PLAN_LIMIT', 'ORG_SUSPENDED', 'ORG_NOT_ACTIVE', 'FORBIDDEN', 'NOT_FOUND',
-  'SERVICE_UNAVAILABLE', 'LAST_ADMIN', 'PLAN_CHANGE_BLOCKED', 'APPOINTMENT_LIMIT', 'QUEUE_CLOSED',
+  'ENROLLMENT_REQUIRED', 'ORGANIZATION_REQUIRED', 'MODULE_LOCKED', 'PLAN_LIMIT', 'ORG_SUSPENDED', 'ORG_NOT_ACTIVE', 'FORBIDDEN', 'NOT_FOUND',
+  'EMAIL_UNVERIFIED', 'DOMAIN_DNS_PENDING', 'SERVICE_UNAVAILABLE', 'LAST_ADMIN', 'PLAN_CHANGE_BLOCKED', 'APPOINTMENT_LIMIT', 'QUEUE_CLOSED', 'QUEUE_LINKED_SERVICE', 'COUNTER_OCCUPIED', 'COUNTER_UNAVAILABLE', 'SLOT_UNAVAILABLE', 'CHECK_IN_WINDOW', 'CHECK_IN_REFUSED', 'INVALID_CHECK_IN_CODE',
   'SLOT_TAKEN', 'INVALID', 'READ_ONLY', 'TRANSITION_REFUSED',
   // sent by the real backend
   'UNAUTHENTICATED', 'NO_ORGANIZATION', 'PLATFORM_UNAVAILABLE', 'EMAIL_TAKEN', 'WEAK_PASSWORD', 'EMAIL_NOT_VERIFIED',
   'NOT_PENDING_PAYMENT', 'INVALID_TOKEN', 'QUEUE_HAS_TICKETS', 'CONFLICT', 'INVALID_TRANSITION',
-  'NOTHING_TO_PAY', 'PRICE_NOT_SET', 'PAYMENT_PROVIDER_UNAVAILABLE', 'UNAVAILABLE', 'INVALID_INPUT', 'IDENTITY_UNAVAILABLE',
+  'NOTHING_TO_PAY', 'PRICE_NOT_SET', 'PAYMENT_PROVIDER_UNAVAILABLE', 'UNAVAILABLE', 'INVALID_INPUT', 'IDENTITY_UNAVAILABLE', 'INVITATION_OTHER_ACCOUNT',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -272,8 +293,32 @@ export const api = {
   // organization space (staff) - real backend
   session: server.session,
   dashboard: server.dashboard,
+  organizationServices: server.organizationServices,
+  ensureServiceQueue: server.ensureServiceQueue,
+  saveOrganizationService: server.saveOrganizationService,
+  deactivateOrganizationService: server.deactivateOrganizationService,
+  organizationCounters: server.organizationCounters,
+  counterStations: server.counterStations,
+  agentDesk: server.agentDesk,
+  assistedArrival: server.assistedArrival,
+  saveResourceHours: server.saveResourceHours,
+  assistedAppointmentArrival: server.assistedAppointmentArrival,
+  startDeskTicket: server.startDeskTicket,
+  finishDeskTicket: server.finishDeskTicket,
+  markDeskNoShow: server.markDeskNoShow,
+  saveCounterLinks: server.saveCounterLinks,
+  occupiedCounters: server.occupiedCounters,
+  counterPresence: server.counterPresence,
+  saveOrganizationCounter: server.saveOrganizationCounter,
+  deactivateOrganizationCounter: server.deactivateOrganizationCounter,
+  organizationAgents: server.organizationAgents,
+  assignOrganizationAgent: server.assignOrganizationAgent,
+  workspace: server.workspace,
+  saveWorkspace: server.saveWorkspace,
   sites: server.sites,
   createSite: server.createSite,
+  siteHours: server.siteHours,
+  saveSiteHours: server.saveSiteHours,
   updateSite: server.updateSite,
   queues: server.queues,
   createQueue: server.createQueue,
@@ -282,6 +327,7 @@ export const api = {
   counter: server.counter,
   setQueueOpen: server.setQueueOpen,
   callNext: server.callNext,
+  startService: server.startService,
   served: server.served,
   noShow: server.noShow,
   siteAppointments: server.siteAppointments,
@@ -315,6 +361,40 @@ export const api = {
   confirmChoice: server.confirmChoice,
   payNow: server.payNow,
 
+  citizenMe: server.citizenMe,
+  citizenBookings: server.citizenBookings,
+  bookAsCitizen: server.bookAsCitizen,
+  citizenBookingSlots: server.citizenBookingSlots,
+  rescheduleCitizenBooking: server.rescheduleCitizenBooking,
+  cancelCitizenBooking: server.cancelCitizenBooking,
+  checkInCitizenBooking: server.checkInCitizenBooking,
+  liveSlots: server.liveSlots,
+  bookLive: server.bookLive,
+  findLiveAppointment: server.findLiveAppointment,
+  cancelLiveAppointment: server.cancelLiveAppointment,
+  checkIn: server.checkIn,
+  checkInCode: server.checkInCode,
+  organizationArrivalCode: server.organizationArrivalCode,
+  publicWorkspace: server.publicWorkspace,
+  workspaceAddress: server.workspaceAddress,
+  saveWorkspaceAddress: server.saveWorkspaceAddress,
+  tenantAtHost: server.tenantAtHost,
+  citizenTickets: server.citizenTickets,
+  takeCitizenTicket: server.takeCitizenTicket,
+  tenantDomain: server.tenantDomain,
+  saveTenantDomain: server.saveTenantDomain,
+  verifyTenantDomain: server.verifyTenantDomain,
+  removeTenantDomain: server.removeTenantDomain,
+  myAccess: server.myAccess,
+  acceptInvite: server.acceptInvite,
+  sendStaffInvite: server.sendStaffInvite,
+  publicWorkspaceQueues: server.publicWorkspaceQueues,
+  liveQueue: server.liveQueue,
+  takeLiveTicket: server.takeLiveTicket,
+  liveTicket: server.liveTicket,
+  cancelLiveTicket: server.cancelLiveTicket,
+  confirmDeparture: server.confirmDeparture,
+
   // public customer pages: reached by QR code or link, no account - PROTOTYPE store (step 2B)
   publicQueue: (code: string) => memory.call(() => memory.publicQueue(code)),
   takeTicket: (code: string, name: string) => memory.call(() => memory.takeTicket(code, name)),
@@ -334,6 +414,7 @@ export const api = {
   pay: server.pay,
   completeFakePayment: server.completeFakePayment,
   onboarding: server.onboarding,
+  workspaceProgress: server.workspaceProgress,
 
   // platform console (SUPER_ADMIN, SUPPORT) - real backend; no customer data in any answer
   platformMe: server.platformMe,

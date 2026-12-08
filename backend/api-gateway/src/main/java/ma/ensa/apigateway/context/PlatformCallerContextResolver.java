@@ -62,6 +62,38 @@ public class PlatformCallerContextResolver implements CallerContextResolver {
         }
     }
 
+    @Override
+    public boolean citizenMembership(TenantContext citizen, boolean enroll) {
+        String path = "/internal/citizen-membership";
+        try {
+            return Boolean.TRUE.equals(http().post().uri(platformUrl + path)
+                .headers(h -> signer.sign(TenantContext.service("api-gateway"), "POST", path).forEach(h::set))
+                .body(java.util.Map.of("organization", citizen.organizationId(), "subject", citizen.subject(),
+                    "email", citizen.email(), "enroll", enroll))
+                .retrieve().body(Boolean.class));
+        } catch (RestClientException failure) {
+            throw new PlatformUnavailableException("Citizen membership unavailable", failure);
+        }
+    }
+
+    private record HostContext(String tenantId, String slug) {}
+
+    @Override
+    public String tenantForHost(String host) {
+        String path = "/internal/tenant/resolve";
+        try {
+            var answer = http().get().uri(platformUrl + path + "?host={host}", host)
+                    .headers(h -> signer.sign(TenantContext.service("api-gateway"), "GET", path).forEach(h::set))
+                    .retrieve().body(HostContext.class);
+            return answer == null ? null : answer.tenantId();
+        } catch (org.springframework.web.client.RestClientResponseException failure) {
+            if (failure.getStatusCode().value() == 404 || failure.getStatusCode().value() == 400) return null;
+            throw new PlatformUnavailableException("tenant registry unavailable", failure);
+        } catch (RestClientException failure) {
+            throw new PlatformUnavailableException("tenant registry unavailable", failure);
+        }
+    }
+
     private RestClient http() {
         RestClient current = client;
         if (current == null) {

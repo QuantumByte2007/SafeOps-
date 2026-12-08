@@ -29,6 +29,7 @@ function LandingContent() {
           <a href="#offres">{t('landing.nav.plans')}</a>
         </nav>
         <div className="landing-actions">
+          <Link href="/citizen" className="nav-login">{t('customer.citizen.title')}</Link>
           <Link href="/login" className="nav-login">{t('landing.nav.login')}</Link>
           <Link href="/signup" className="btn-dark nav-cta">{t('landing.nav.signup')} <ArrowRight size={15} /></Link>
         </div>

@@ -39,16 +39,30 @@ public class PublicController {
     }
 
     @Module(Module.NONE)
+    @GetMapping("/organizations/{slug}/queues")
+    public java.util.List<PublicQueueService.CatalogEntry> organizationQueues(@PathVariable String slug) {
+        var id = ma.ensa.tiko.context.TenantSlug.parse(slug).orElseThrow(() ->
+                new org.springframework.web.server.ResponseStatusException(HttpStatus.NOT_FOUND, "NOT_FOUND"));
+        return service.catalog(id.toString());
+    }
+
+    @Module(Module.NONE)
     @PostMapping("/queues/{code}/tickets")
     @ResponseStatus(HttpStatus.CREATED)
     public PublicTicketView take(@PathVariable String code, @Valid @RequestBody(required = false) TakeTicketRequest request) {
-        return service.take(code, request == null ? null : request.name(), request == null ? null : request.email());
+        return service.take(code, request == null ? null : request.name(), request == null ? null : request.email(), request == null ? null : request.proof(), request == null ? null : request.requestId());
     }
 
     @Module(Module.NONE)
     @GetMapping("/tickets/{id}")
     public PublicTicketView ticket(@PathVariable UUID id) {
         return service.ticket(id);
+    }
+
+    @Module(Module.NONE)
+    @PostMapping("/tickets/{id}/departure")
+    public PublicTicketView confirmDeparture(@PathVariable UUID id) {
+        return service.confirmDeparture(id);
     }
 
     @Module(Module.NONE)

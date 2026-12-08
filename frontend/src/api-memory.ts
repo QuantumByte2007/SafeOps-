@@ -424,6 +424,9 @@ export function callNext(queueId: string): Counter {
   const row = queueRow(queueId);
   requireWritableSite(row.siteId);
   if (!row.open) fail(409, 'QUEUE_CLOSED');
+  if (db.tickets.some(ticket => ticket.queueId === queueId && ticket.status === 'CALLED')) {
+    fail(409, 'COUNTER_OCCUPIED');
+  }
   advance(queueId);
   return counter(queueId);
 }

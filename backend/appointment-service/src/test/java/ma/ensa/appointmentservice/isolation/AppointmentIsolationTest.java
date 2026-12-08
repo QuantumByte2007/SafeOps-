@@ -76,7 +76,14 @@ class AppointmentIsolationTest {
             entry("POST /api/appointments", t -> post("/api/appointments").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
                     .content("{\"siteId\":\"" + t.site() + "\",\"queueId\":1,\"startsAt\":\"2030-01-07T09:00:00Z\",\"reason\":\"Visite\",\"customerName\":\"Nadia\"}")),
             entry("POST /api/appointments/{id}/complete", t -> post("/api/appointments/" + t.booked() + "/complete")),
-            entry("POST /api/appointments/{id}/no-show", t -> post("/api/appointments/" + t.booked() + "/no-show")));
+            entry("POST /api/appointments/{id}/cancel", t -> post("/api/appointments/" + t.booked() + "/cancel")),
+            entry("POST /api/appointments/{id}/no-show", t -> post("/api/appointments/" + t.booked() + "/no-show")),
+            // the desk checks a citizen in for their appointment: inside the appointment's organization only
+            entry("POST /api/appointments/{id}/assisted-arrival", t -> post("/api/appointments/" + t.booked() + "/assisted-arrival")));
+
+    /** queue-service, as seen by appointment-service: the queue of the target site, open every day. */
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    ma.ensa.appointmentservice.domain.BookingQueueClient queues;
 
     @Autowired
     WebApplicationContext context;
@@ -95,6 +102,11 @@ class AppointmentIsolationTest {
     @BeforeEach
     void setUp() throws Exception {
         mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(tenantContextFilter.getFilter()).build();
+        org.mockito.Mockito.when(queues.getForStaff(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString())).thenAnswer(call -> new ma.ensa.appointmentservice.domain.BookingQueueClient.BookingQueue(
+                call.getArgument(0), call.getArgument(1), call.getArgument(2), "Visite",
+                java.util.stream.IntStream.rangeClosed(1, 7).mapToObj(day -> new ma.ensa.appointmentservice.domain.BookingQueueClient.Hours(
+                        day, java.time.LocalTime.of(0, 0), java.time.LocalTime.of(23, 30))).toList(), 30, null, List.of()));
         resetData();
     }
 
@@ -103,7 +115,46 @@ class AppointmentIsolationTest {
         java.util.Set<String> classified = new java.util.TreeSet<>(CASES.keySet());
         // platform-service only (signed SERVICE caller), see AppointmentStandingTest
         classified.add("POST /internal/organizations/{organizationId}/purge");
+        // anonymous: the slots of a queue and the appointment behind its secret token (booking needs an account)
+        classified.addAll(List.of("GET /api/public/appointments/queues/{code}/slots", "GET /api/public/appointments/{token}",
+                "POST /api/public/appointments/{token}/cancel", "POST /api/public/appointments/{token}/check-in"));
+        classified.addAll(List.of("GET /api/citizen/appointments",
+                "POST /api/citizen/appointments/queues/{code}", "POST /api/citizen/appointments/{id}/cancel",
+                "POST /api/citizen/appointments/{id}/check-in", "GET /api/citizen/appointments/{id}/slots",
+                "POST /api/citizen/appointments/{id}/reschedule"));
         assertThat(endpoints()).containsExactlyInAnyOrderElementsOf(classified);
+    }
+
+    @Test
+    void aStaffAppointmentIdDoesNotGrantPublicAccess() throws Exception {
+        for (Target target : List.of(A1, A2, B1)) {
+            String path = "/api/public/appointments/" + target.booked();
+            assertThat(mvc.perform(get(path)).andReturn().getResponse().getStatus()).isEqualTo(404);
+            assertThat(mvc.perform(post(path + "/cancel")).andReturn().getResponse().getStatus()).isEqualTo(404);
+            assertThat(mvc.perform(post(path + "/check-in").contentType("application/json")
+                    .content("{\"proof\":\"untrusted\"}")).andReturn().getResponse().getStatus()).isEqualTo(404);
+        }
+    }
+
+    @Test
+    void aCitizenCannotManageAnAppointmentUsingItsInternalIdAlone() throws Exception {
+        try (Connection c = AppointmentTestDatabase.superuser(URL);
+             var owner = c.prepareStatement("UPDATE appointment SET owner_subject = ? WHERE id = ?")) {
+            owner.setString(1, "appointment-owner");
+            owner.setObject(2, A1.booked());
+            owner.executeUpdate();
+        }
+        TenantContext citizen = new TenantContext("other-citizen", "", "", "", TenantContext.CITIZEN, List.of(), false);
+        TenantContext owner = new TenantContext("appointment-owner", "", "", "", TenantContext.CITIZEN, List.of(), false);
+        String path = "/api/citizen/appointments";
+        var ownBookings = mvc.perform(get(path).with(signedAs(owner))).andReturn().getResponse();
+        assertThat(ownBookings.getStatus()).isEqualTo(200);
+        assertThat(ownBookings.getContentAsString()).contains(A1.booked().toString()).doesNotContain(B1.booked().toString());
+        assertThat(mvc.perform(get(path)).andReturn().getResponse().getStatus()).isEqualTo(401);
+        assertThat(mvc.perform(get(path).with(signedAs(citizen))).andReturn().getResponse().getContentAsString())
+                .isEqualTo("[]");
+        assertThat(mvc.perform(post(path + "/" + A1.booked() + "/cancel").with(signedAs(citizen)))
+                .andReturn().getResponse().getStatus()).isEqualTo(404);
     }
 
     @Test
@@ -138,6 +189,12 @@ class AppointmentIsolationTest {
                     // the regular export is for MANAGER and ORG_ADMIN, the full export for the ORG_ADMIN
                     boolean allowed = endpoint.endsWith("/full") ? caller == ADMIN_A : caller != AGENT_A1;
                     assertThat(result.getResponse().getStatus()).as(caller.role() + " " + endpoint).isEqualTo(allowed ? 200 : 403);
+                    continue;
+                }
+                if (endpoint.equals("POST /api/appointments/{id}/assisted-arrival")) {
+                    // ORG_ADMIN and MANAGER reach the appointment; it is not within its check-in window
+                    if (caller == AGENT_A1) assertThat(result.getResponse().getStatus()).as(endpoint).isEqualTo(403);
+                    else assertThat(result.getResponse().getContentAsString()).as(caller.role() + " " + endpoint).contains("CHECK_IN_WINDOW");
                     continue;
                 }
                 if (endpoint.equals("POST /api/appointments")) {
@@ -272,7 +329,7 @@ class AppointmentIsolationTest {
 
     static void resetData() throws Exception {
         try (Connection c = AppointmentTestDatabase.superuser(URL); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE appointment");
+            s.execute("TRUNCATE appointment CASCADE");
             for (Target t : List.of(A1, A2, B1)) {
                 s.execute(("INSERT INTO appointment (id, establishment_id, organization_id, site_id, queue_id, starts_at, reason, status, created_at)"
                         + " VALUES ('%s', '%s', '%s', '%s', 1, TIMESTAMPTZ '2026-12-01 09:30:00+00', 'reason-%s', 'BOOKED', TIMESTAMPTZ '2026-11-21 09:00:00+00')")

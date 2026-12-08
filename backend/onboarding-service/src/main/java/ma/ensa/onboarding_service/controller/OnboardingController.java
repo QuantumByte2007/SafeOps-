@@ -1,29 +1,29 @@
 package ma.ensa.onboarding_service.controller;
 
-
-import ma.ensa.onboarding_service.dto.TenantOnboardingRequest;
-import ma.ensa.onboarding_service.dto.TenantOnboardingResponse;
 import ma.ensa.onboarding_service.service.OnboardingService;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import ma.ensa.tiko.context.Module;
+import ma.ensa.tiko.context.TenantContext;
+import ma.ensa.tiko.context.TenantContextHolder;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+import java.util.Map;
 
 @RestController
-@RequestMapping("/api/v1/onboarding")
 public class OnboardingController {
-    //The service is a singleton, meaning it s shared and accessible by all threads
-    private final OnboardingService onboardingService;
+    private final OnboardingService onboarding;
 
-    public OnboardingController(OnboardingService onboardingService) {
-        this.onboardingService = onboardingService;
-    }
+    public OnboardingController(OnboardingService onboarding) { this.onboarding = onboarding; }
 
-    @PostMapping()
-    ResponseEntity<TenantOnboardingResponse> submitForm(@RequestBody TenantOnboardingRequest tenantRequest){
-
-            return ResponseEntity.ok(onboardingService.onboard(tenantRequest));
-    }
-    @DeleteMapping("/{id}")
-    ResponseEntity<Void> deleteOrg(@PathVariable String id){
-        return ResponseEntity.ok().build();
+    @Module(Module.NONE)
+    @PostMapping("/api/onboarding/workspace")
+    Map<String,String> provision() {
+        var caller = TenantContextHolder.require();
+        if (!TenantContext.ORG_ADMIN.equals(caller.role()) || !caller.hasOrganization()
+                || !caller.organizationUsable() || caller.readOnly()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        }
+        return Map.of("id", onboarding.provision(caller));
     }
 }

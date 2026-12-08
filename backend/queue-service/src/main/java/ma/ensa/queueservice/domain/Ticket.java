@@ -11,6 +11,7 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 @Entity
@@ -23,6 +24,9 @@ public class Ticket {
 
     @Id
     private UUID id;
+
+    @Column(name = "appointment_id")
+    private UUID appointmentId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     private ServiceQueue queue;
@@ -48,26 +52,38 @@ public class Ticket {
 
     private Instant createdAt;
     private Instant calledAt;
+    private Instant serviceStartedAt;
+    private String serviceAgentSubject;
+    private UUID assignedCounterId;
+    private String assignedCounterName;
+    private String reservedAgentSubject;
+    private Instant callExpiresAt;
+    private UUID walkInRequestId;
     private Instant closedAt;
+    private Instant departedAt;
 
     protected Ticket() {
     }
 
     /** A ticket belongs to the organization and site of its queue (also enforced by a foreign key). */
     public Ticket(ServiceQueue queue, int number, String ownerName) {
+        this(queue, number, ownerName, queue.getPrefix());
+    }
+
+    Ticket(ServiceQueue queue, int number, String ownerName, String prefix) {
         this.id = UUID.randomUUID();
         this.queue = queue;
         this.organizationId = queue.getOrganizationId();
         this.siteId = queue.getSiteId();
         this.number = number;
-        this.code = "%s-%03d".formatted(queue.getPrefix(), number);
+        this.code = "%s-%03d".formatted(prefix, number);
         this.ownerName = ownerName;
         this.status = TicketStatus.WAITING;
         this.createdAt = Instant.now();
     }
 
     public boolean isActive() {
-        return status == TicketStatus.WAITING || status == TicketStatus.CALLED;
+        return status == TicketStatus.WAITING || status == TicketStatus.CALLED || status == TicketStatus.IN_SERVICE;
     }
 
     /** Moves to another queue (TICKET_TRANSFER module): last in line there, with that queue's next number. */
@@ -83,7 +99,19 @@ public class Ticket {
         this.code = "%s-%03d".formatted(target.getPrefix(), newNumber);
         this.status = TicketStatus.WAITING;
         this.calledAt = null;
+        this.assignedCounterId = null;
+        this.assignedCounterName = null;
+        this.reservedAgentSubject = null;
+        this.callExpiresAt = null;
         this.soonNotified = false;
+    }
+
+    void assignCitizen(String subject) { this.ownerSubject = subject; }
+
+    void identifyWalkIn(UUID requestId) { walkInRequestId = requestId; }
+
+    void linkAppointment(UUID appointmentId) {
+        this.appointmentId = appointmentId;
     }
 
     public void setCustomerEmail(String email) {
@@ -94,9 +122,19 @@ public class Ticket {
         this.soonNotified = true;
     }
 
-    public void call() {
+    public void call() { call(null, null); }
+
+    void call(UUID counterId, String counterName) {
+        reserve(counterId, counterName, null, null);
+    }
+
+    void reserve(UUID counterId, String counterName, String agent, Instant expiresAt) {
         moveTo(TicketStatus.WAITING, TicketStatus.CALLED);
         calledAt = Instant.now();
+        assignedCounterId = counterId;
+        assignedCounterName = counterName;
+        reservedAgentSubject = agent;
+        callExpiresAt = expiresAt;
     }
 
     public void cancel() {
@@ -104,8 +142,29 @@ public class Ticket {
         closedAt = Instant.now();
     }
 
+    boolean canBeStartedBy(String subject) {
+        return reservedAgentSubject == null || reservedAgentSubject.equals(subject);
+    }
+
+    boolean callExpired(Instant now) {
+        return status == TicketStatus.CALLED && callExpiresAt != null && !callExpiresAt.isAfter(now);
+    }
+
+    public Instant getCallExpiresAt() { return callExpiresAt; }
+
+    public void startService(String agentSubject) {
+        moveTo(TicketStatus.CALLED, TicketStatus.IN_SERVICE);
+        serviceStartedAt = Instant.now();
+        serviceAgentSubject = agentSubject;
+    }
+
+    boolean canBeCompletedBy(String agentSubject) {
+        // Tickets already in service before V15 have no recorded agent.
+        return serviceAgentSubject == null || serviceAgentSubject.equals(agentSubject);
+    }
+
     public void serve() {
-        moveTo(TicketStatus.CALLED, TicketStatus.SERVED);
+        moveTo(TicketStatus.IN_SERVICE, TicketStatus.SERVED);
         closedAt = Instant.now();
     }
 
@@ -114,12 +173,24 @@ public class Ticket {
         closedAt = Instant.now();
     }
 
+    public void confirmDeparture() {
+        if (status != TicketStatus.SERVED) {
+            throw new TicketTransitionException(code, status, TicketStatus.SERVED);
+        }
+        if (departedAt == null) {
+            departedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        }
+    }
+
     private void moveTo(TicketStatus required, TicketStatus next) {
         if (status != required) {
             throw new TicketTransitionException(code, status, next);
         }
         status = next;
     }
+
+    UUID getAssignedCounterId() { return assignedCounterId; }
+    String getCounterName() { return assignedCounterName != null ? assignedCounterName : queue.getCounter(); }
 
     public UUID getId() { return id; }
     public ServiceQueue getQueue() { return queue; }
@@ -131,6 +202,8 @@ public class Ticket {
     public TicketStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getCalledAt() { return calledAt; }
+    public Instant getServiceStartedAt() { return serviceStartedAt; }
+    public Instant getDepartedAt() { return departedAt; }
     public Instant getClosedAt() { return closedAt; }
     public String getCustomerEmail() { return customerEmail; }
     public boolean isSoonNotified() { return soonNotified; }

@@ -88,3 +88,46 @@ test('neutral "service unavailable" page', async ({ page }) => {
   await expect(page.getByTestId('service-unavailable')).toBeVisible();
   expectPhoneFriendly(await audit(page));
 });
+
+test('the portal lists no organization: a citizen goes to the address of their own', async ({ page }) => {
+  let listed = false;
+  await page.route('**/api/public/organizations', route => { listed = true; return route.fulfill({ status: 404 }); });
+  await page.goto('/citizen/services');
+  await expect(page.getByTestId('no-organization')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Voir les prestations' })).toHaveCount(0);
+  expect(listed).toBe(false);
+  expectPhoneFriendly(await audit(page));
+});
+
+test('citizen arrival rejects a QR link from another origin', async ({ page }) => {
+  await page.goto('/citizen/arrival');
+  await page.getByRole('textbox', { name: 'Lien du QR code' }).fill('https://example.com/arrival/o.invalid-proof');
+  await page.getByRole('button', { name: 'Continuer' }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page).toHaveURL(/\/citizen\/arrival$/);
+  expectPhoneFriendly(await audit(page));
+});
+
+test('the live ticket resumes with its SSE cursor and rereads REST', async ({ page }) => {
+  let next = 'WAITING';
+  let lastEventId: string | undefined;
+  let connections = 0;
+  const ticket = 'ef132852-07f9-45be-a355-f2882117b1a3';
+  await page.route('**/api/public/tickets/' + ticket, route => route.fulfill({ json: {
+    id: ticket, code: 'A-001', status: next, queueName: 'Accueil', counter: 'Guichet 2',
+    position: 2, estimatedWaitMinutes: 8, createdAt: new Date().toISOString(), readOnly: false,
+  } }));
+  await page.route('**/api/public/live/tickets/' + ticket, route => {
+    if (++connections > 1) {
+      lastEventId = route.request().headers()['last-event-id'];
+      next = 'CALLED';
+    }
+    return route.fulfill({
+      contentType: 'text/event-stream',
+      body: 'id: test:' + connections + '\nevent: change\ndata: {}\n\n',
+    });
+  });
+  await page.goto('/ticket/' + ticket);
+  await expect(page.getByText(/Guichet 2/)).toBeVisible();
+  expect(lastEventId).toBe('test:1');
+});

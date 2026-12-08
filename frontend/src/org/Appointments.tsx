@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'wouter';
 import { CalendarDays, Check, Download, X } from 'lucide-react';
 import { api, type Appointment, type AppointmentStatus } from '../api';
 import { formatDate, formatTime, useT, type TKey } from '../i18n';
@@ -11,11 +12,13 @@ const TONES: Record<AppointmentStatus, Tone> = { BOOKED: 'green', COMPLETED: 'gr
 
 export function AppointmentsPage() {
   const t = useT();
-  const { site, session, plans } = useOrg();
-  const siteId = site!.id;
-  const list = useApi(() => api.siteAppointments(siteId), [siteId]);
+  const { sites, session, plans, workspace } = useOrg();
+  const list = useApi(async () => (await Promise.all(sites.map(site => api.siteAppointments(site.id))))
+    .flat().sort((first, second) => Date.parse(first.startsAt) - Date.parse(second.startsAt)), [sites]);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>('ALL');
   const [selected, setSelected] = useState<Appointment | null>(null);
+  const [arrivalBusy, setArrivalBusy] = useState(false);
+  const [arrived, setArrived] = useState<{ appointment: string; ticket: string } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const role = session.user.role;
   const canExport = role === 'MANAGER' || role === 'ORG_ADMIN';
@@ -26,7 +29,17 @@ export function AppointmentsPage() {
     setError(null);
     (kind === 'complete' ? api.completeAppointment(a.id) : api.noShowAppointment(a.id)).then(() => setSelected(null)).catch(setError);
   };
-  const exportCsv = () => { setError(null); api.exportAppointments(siteId).then(csv => downloadText(`appointments-${site!.shortName}.csv`, csv)).catch(setError); };
+  const exportCsv = async () => {
+    setError(null);
+    try {
+      const parts = await Promise.all(sites.map(site => api.exportAppointments(site.id)));
+      const csv = parts.map((part, index) => index === 0 ? part.trimEnd() : part.slice(part.indexOf('\n') + 1).trimEnd())
+        .filter(Boolean).join('\n');
+      downloadText('rendez-vous.csv', csv);
+    } catch (failure) {
+      setError(failure);
+    }
+  };
 
   return (
     <>
@@ -38,7 +51,7 @@ export function AppointmentsPage() {
         {canExport && <span className="tool-group"><button className="outline-action" onClick={exportCsv} data-testid="export-appointments"><Download size={15} /> {t('org.appointments.export')}</button>{!exportUnlocked && <LockedBadge plan={lowestPlanWith('EXPORT', plans)} />}</span>}
       </PageTools>
       <div className="table-card soft-card">
-        <div className="table-caption"><span>{t('org.nav.appointments')}</span><span>{site!.name}</span></div>
+        <div className="table-caption"><span>{t('org.nav.appointments')}</span><span>{workspace?.name ?? session.org.name}</span></div>
         <table>
           <thead><tr><th>{t('org.appointments.when')}</th><th>{t('org.appointments.customer')}</th><th>{t('org.appointments.reason')}</th><th>{t('org.appointments.status')}</th></tr></thead>
           <tbody>
@@ -70,6 +83,20 @@ export function AppointmentsPage() {
             <p>{selected.reason} · {selected.queueName}</p>
             <div className="drawer-fact"><CalendarDays size={16} /> {formatDate(selected.startsAt)} · {formatTime(selected.startsAt)}</div>
             <div className="drawer-fact">{selected.email}</div>
+            {arrived?.appointment === selected.id && <Link className="btn-light" href={'/ticket/' + arrived.ticket}>Voir le ticket enregistré</Link>}
+            {canExport && selected.status === 'BOOKED' && !session.user.readOnly && arrived?.appointment !== selected.id &&
+              <Button kind="light" disabled={arrivalBusy} onClick={async () => {
+                setArrivalBusy(true);
+                setError(null);
+                try {
+                  const booking = await api.assistedAppointmentArrival(selected.id);
+                  if (booking.ticketId) setArrived({ appointment: selected.id, ticket: booking.ticketId });
+                } catch (failure) {
+                  setError(failure);
+                } finally {
+                  setArrivalBusy(false);
+                }
+              }}>Enregistrer l’arrivée à l’accueil</Button>}
             {selected.status === 'BOOKED'
               ? <div className="drawer-actions"><Button kind="teal" onClick={() => decide(selected, 'complete')}><Check size={16} /> {t('org.appointments.complete')}</Button><button className="outline-action" onClick={() => decide(selected, 'noShow')}>{t('org.appointments.noShow')}</button></div>
               : <p className="muted">{t('org.appointments.closed')}</p>}

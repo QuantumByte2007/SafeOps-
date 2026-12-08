@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus, Users } from 'lucide-react';
-import { api, type Invitation, type Role, type StaffMember } from '../api';
+import { api, type Role, type StaffMember } from '../api';
 import { useT, type TKey } from '../i18n';
 import { useApi } from '../shared/use-api';
 import { ConfirmDialog, ErrorNote, LockedBadge, Modal, Pill, lowestPlanWith } from '../shared/ui';
@@ -19,25 +19,23 @@ export function TeamPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [formError, setFormError] = useState<unknown>(null);
-  const [invited, setInvited] = useState<Invitation | null>(null);
+  const [invited, setInvited] = useState<string | null>(null);
   const [removing, setRemoving] = useState<StaffMember | null>(null);
   const isAdmin = session.user.role === 'ORG_ADMIN';
   const managerUnlocked = hasModule(session, 'MANAGER_ROLE');
   // what the plan limit counts: active members who are not ORG_ADMIN (the server counts the same)
   const active = (team.data ?? []).filter(m => m.active && !m.readOnly && m.role !== 'ORG_ADMIN').length;
   const max = session.plan.maxStaff;
-  const siteName = (id: string) => sites.find(s => s.id === id)?.name ?? id;
 
   const invite = (data: FormData) => {
     setBusy(true); setFormError(null);
-    api.inviteStaff({ name: String(data.get('name') ?? ''), email: String(data.get('email') ?? ''), role, siteIds: data.getAll('sites').map(String) })
-      .then(invitation => { setInviting(false); setInvited(invitation); }).catch(setFormError).finally(() => setBusy(false));
+    api.sendStaffInvite({ name: String(data.get('name') ?? ''), email: String(data.get('email') ?? ''), role, siteIds: sites.filter(site => !site.readOnly).map(site => site.id) })
+      .then(() => { setInviting(false); setInvited(String(data.get('email') ?? '')); }).catch(setFormError).finally(() => setBusy(false));
   };
 
   const changeRole = (m: StaffMember, to: Role) => {
     setError(null);
-    // an ORG_ADMIN is assigned to every site explicitly (the server does it); others keep their sites, or the first one
-    const siteIds = to === 'ORG_ADMIN' ? sites.map(s => s.id) : m.role === 'ORG_ADMIN' || !m.siteIds.length ? sites.slice(0, 1).map(s => s.id) : m.siteIds;
+    const siteIds = sites.filter(site => to === 'ORG_ADMIN' || !site.readOnly).map(site => site.id);
     api.changeStaffRole(m.id, to, siteIds).catch(setError);
   };
   const remove = () => {
@@ -51,7 +49,7 @@ export function TeamPage() {
       <ErrorNote error={error ?? team.error} />
       {invited && (
         <div className="status-banner amber" role="status" data-testid="invited">
-          <span>{t('org.team.invited', { email: invited.member.email })} <b className="temporary-password">{invited.temporaryPassword}</b></span>
+          <span>Invitation enregistrée pour {invited}.</span>
           <button className="text-link" onClick={() => setInvited(null)}>{t('common.close')}</button>
         </div>
       )}
@@ -62,7 +60,7 @@ export function TeamPage() {
       <div className="table-card soft-card">
         <div className="table-caption"><span>{t('org.nav.team')}</span><span>{session.org.name}</span></div>
         <table>
-          <thead><tr><th>{t('org.team.name')}</th><th>{t('org.team.role')}</th><th>{t('org.team.sites')}</th><th>{t('org.team.status')}</th>{isAdmin && <th />}</tr></thead>
+          <thead><tr><th>{t('org.team.name')}</th><th>{t('org.team.role')}</th><th>{t('org.team.status')}</th>{isAdmin && <th />}</tr></thead>
           <tbody>
             {(team.data ?? []).map(m => (
               <tr key={m.id}>
@@ -72,7 +70,6 @@ export function TeamPage() {
                       {ROLES.map(r => <option key={r} value={r}>{t(`role.${r}` as TKey)}{r === 'MANAGER' && !managerUnlocked ? ` (${t('module.includedIn', { plan: t('plan.PRO') })})` : ''}</option>)}
                     </select>
                   : t(`role.${m.role}` as TKey)}</td>
-                <td>{m.role === 'ORG_ADMIN' ? t('org.team.allSites') : m.siteIds.map(siteName).join(', ')}</td>
                 <td><Pill tone={m.active && !m.readOnly ? 'green' : 'amber'}>{t(!m.active ? 'org.team.inactive' : m.readOnly ? 'org.readOnly' : 'org.team.active')}</Pill></td>
                 {isAdmin && <td className="row-actions">{!m.you && <>
                   <button className="text-link" onClick={() => { setError(null); api.setStaffActive(m.id, !m.active).catch(setError); }}>{t(m.active ? 'org.team.deactivate' : 'org.team.reactivate')}</button>
@@ -99,7 +96,6 @@ export function TeamPage() {
               </label>
             ))}
           </fieldset>
-          <fieldset className="choice-list"><legend>{t('org.team.sites')}</legend>{sites.map((s, i) => <label key={s.id} className="choice-inline"><input type="checkbox" name="sites" value={s.id} defaultChecked={i === 0} />{s.name}</label>)}</fieldset>
           <p className="muted small-print">{t('org.team.adminAllSites')}</p>
         </Modal>
       )}

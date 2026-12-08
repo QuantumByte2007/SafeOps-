@@ -62,11 +62,11 @@ check "public queue page through the gateway, unknown code" 404 "$(http_code "$G
 check "public ticket creation, unknown code, forged headers ignored" 404 "$(http_code -X POST "${FORGED[@]}" -H 'Content-Type: application/json' -d '{}' "$GATEWAY/api/public/queues/no-such-code/tickets")"
 check "gateway, invalid bearer token" 401 "$(http_code -H 'Authorization: Bearer not-a-token' "${FORGED[@]}" "$GATEWAY/api/platform/me")"
 # straight at the services, from inside the backend network: the gateway is not in the way
-for target in "platform-service:8085/api/platform/me" "queue-service:8081/api/queues?siteId=s1" "appointment-service:8082/api/appointments?siteId=s1"; do
+for target in "organization-service:8085/api/platform/me" "queue-service:8081/api/queues?siteId=s1" "appointment-service:8082/api/appointments?siteId=s1"; do
   status="$($DC exec -T api-gateway sh -c "wget -S -q -O /dev/null --header 'X-Auth-Subject: attacker' --header 'X-Auth-Org-Id: o' --header 'X-Auth-Role: ORG_ADMIN' --header 'X-Auth-Site-Ids: s1' --header 'X-Auth-Signature: forged' --header 'X-Auth-Timestamp: 1' 'http://$target' 2>&1" | grep -oE 'HTTP/[0-9.]+ [0-9]+' | tail -n1 | awk '{print $2}')"
   check "direct to ${target%%/*}, forged headers" 401 "${status:-none}"
 done
-for service in platform-service:8085 queue-service:8081 appointment-service:8082; do
+for service in organization-service:8085 queue-service:8081 appointment-service:8082; do
   # "docker compose port" prints nothing, or ":0", when the port is not published
   published="$($DC port "${service%%:*}" "${service##*:}" 2>/dev/null | grep -v '^:0$' || true)"
   check "${service%%:*} is not published on the host" "none" "${published:-none}"
@@ -104,16 +104,16 @@ fi
 
 # ---------------------------------------------------------------- 4. Keycloak bootstrap twice
 echo "4. re-running the Keycloak bootstrap twice changes nothing and breaks nothing"
-secret_hash() { $DC exec -T platform-service sh -c 'sha256sum /bootstrap/platform.properties 2>/dev/null | cut -c1-64'; }
+secret_hash() { $DC exec -T organization-service sh -c 'sha256sum /bootstrap/platform.properties 2>/dev/null | cut -c1-64'; }
 before_hash="$(secret_hash)"
 for run in 1 2; do
   $DC run --rm --no-deps keycloak-init >/dev/null 2>&1
   check "keycloak-init run $run succeeds" 0 "$?"
 done
 check "the platform's client secret is unchanged (compared by hash, never printed)" "$before_hash" "$(secret_hash)"
-# platform-service still talks to Keycloak's admin API: a new signup creates its account
+# organization-service still talks to Keycloak's admin API: a new signup creates its account
 again="$(curl -s -X POST "$GATEWAY/api/platform/signup" -H 'Content-Type: application/json'   -d "{\"organizationName\":\"Smoke twice\",\"type\":\"agency\",\"plan\":\"ESSENTIEL\",\"adminName\":\"Smoke Two\",\"email\":\"twice-$(date +%s)@example.test\",\"password\":\"Smoke-test-$(date +%s)-pass\"}")"
-check "platform-service still creates Keycloak accounts after the reruns" PENDING_PAYMENT "$(json "$again" status)"
+check "organization-service still creates Keycloak accounts after the reruns" PENDING_PAYMENT "$(json "$again" status)"
 
 # ---------------------------------------------------------------- 5. plans, modules, roles, support access (2C)
 echo "5. plans, modules, roles and support access"
@@ -134,7 +134,7 @@ for path in /api/platform/audit /api/platform/admin/audit /api/platform/admin/pa
 done
 check "ticket transfer, no token" 401 "$(http_code -X POST "${FORGED[@]}" -H 'Content-Type: application/json' -d '{"toQueueId":1}' "$GATEWAY/api/tickets/00000000-0000-0000-0000-000000000001/transfer")"
 # the provider's context is resolved by the platform only for the gateway (a signed service call)
-status="$($DC exec -T api-gateway sh -c "wget -S -q -O /dev/null 'http://platform-service:8085/internal/context?subject=x&organization=00000000-0000-0000-0000-000000000001' 2>&1" | grep -oE 'HTTP/[0-9.]+ [0-9]+' | tail -n1 | awk '{print $2}')"
+status="$($DC exec -T api-gateway sh -c "wget -S -q -O /dev/null 'http://organization-service:8085/internal/context?subject=x&organization=00000000-0000-0000-0000-000000000001' 2>&1" | grep -oE 'HTTP/[0-9.]+ [0-9]+' | tail -n1 | awk '{print $2}')"
 check "the internal context (support access) refuses an unsigned caller" 401 "${status:-none}"
 
 echo

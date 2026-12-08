@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Brings Keycloak to the state the Tiko stack expects, from nothing, every time.
 #
-#   realm "tiko"           self-registration OFF: accounts are created by platform-service only
+#   realm "tiko"           citizen self-registration; staff membership is managed by the organization
 #                          (signup, staff invitations). No realm role, no group, no test user:
 #                          organizations, roles and sites live in the platform database.
 #   client "frontend"      public, Authorization Code + PKCE (S256) only - used by keycloak-js
@@ -23,7 +23,9 @@ REALM="${REALM:-tiko}"
 OUT_DIR="${OUT_DIR:-/bootstrap}"
 # comma separated origins the frontend is served from
 FRONTEND_ORIGINS="${FRONTEND_ORIGINS:-http://localhost:3000,http://localhost:5173}"
-POST_LOGOUT_REDIRECT_URIS="${FRONTEND_ORIGINS//,/\/\*##}"
+# each origin's home page and /auth/return (sign out, then sign in with another account)
+POST_LOGOUT_REDIRECT_URIS=""
+for origin in ${FRONTEND_ORIGINS//,/ }; do POST_LOGOUT_REDIRECT_URIS+="${POST_LOGOUT_REDIRECT_URIS:+##}$origin/##$origin/auth/return"; done
 API_AUDIENCE="${API_AUDIENCE:-tiko-api}"
 BACKEND_CLIENT_ID="${BACKEND_CLIENT_ID:-tiko-backend}"
 BACKEND_CLIENT_SECRET="${BACKEND_CLIENT_SECRET:-}"
@@ -51,10 +53,14 @@ login() {
 # ------------------------------------------------------------------ login (waits for Keycloak)
 for attempt in $(seq 1 60); do
   if "$KCADM" config credentials --config "$KC_CONFIG" --server "$KC_URL" --realm master \
-       --user "$KC_ADMIN" --password "$KC_ADMIN_PASSWORD" >/dev/null 2>&1; then
+       --user "$KC_ADMIN" --password "$KC_ADMIN_PASSWORD" >"$TMP/admin-login.log" 2>&1; then
     break
   fi
-  [ "$attempt" = 60 ] && { log "Keycloak not reachable at $KC_URL"; exit 1; }
+  if grep -Eiq 'invalid_grant|invalid user credentials|account is not fully set up' "$TMP/admin-login.log"; then
+    log "Keycloak rejected the admin login. Check the existing master account and KC_ADMIN / KC_ADMIN_PASSWORD in .env."
+    exit 1
+  fi
+  [ "$attempt" = 60 ] && { log "Could not authenticate to Keycloak at $KC_URL after $attempt attempts"; exit 1; }
   log "waiting for Keycloak ($attempt)..."
   sleep 3
 done
@@ -105,12 +111,19 @@ if ! kc get "realms/$REALM" >/dev/null 2>&1; then
   log "realm $REALM created"
 fi
 kc update "realms/$REALM" \
-  -s displayName=Tiko -s registrationAllowed=false -s loginWithEmailAllowed=true \
-  -s resetPasswordAllowed=true -s bruteForceProtected=true \
+  -s displayName=Connexion -s 'displayNameHtml=Connexion' -s registrationAllowed=true -s loginWithEmailAllowed=true \
+  -s verifyEmail=true -s resetPasswordAllowed=true -s bruteForceProtected=true \
   -s accessTokenLifespan=300 -s ssoSessionIdleTimeout=1800 -s sslRequired=external
+if [[ -n "${TIKO_SMTP_HOST:-}" && -n "${TIKO_MAIL_FROM:-}" ]]; then
+  kc update "realms/$REALM" \
+    -s "smtpServer.host=$TIKO_SMTP_HOST" -s "smtpServer.port=${TIKO_SMTP_PORT:-587}" \
+    -s "smtpServer.from=$TIKO_MAIL_FROM" -s "smtpServer.auth=${TIKO_SMTP_AUTH:-true}" \
+    -s "smtpServer.starttls=${TIKO_SMTP_STARTTLS:-true}" -s "smtpServer.user=${TIKO_SMTP_USER:-}" \
+    -s "smtpServer.password=${TIKO_SMTP_PASSWORD:-}" >/dev/null
+fi
 log "realm $REALM updated"
 
-log "realm $REALM: self-registration off, no realm roles"
+log "realm $REALM: citizen self-registration on, no realm roles"
 
 # ------------------------------------------------------------------ clients
 cat > "$TMP/frontend.json" <<EOF
@@ -125,11 +138,13 @@ cat > "$TMP/frontend.json" <<EOF
   "directAccessGrantsEnabled": false,
   "serviceAccountsEnabled": false,
   "frontchannelLogout": true,
-  "redirectUris": $(json_list "$FRONTEND_ORIGINS" "/*"),
+  "rootUrl": "${FRONTEND_ORIGINS%%,*}",
+  "baseUrl": "/auth/return",
+  "redirectUris": $(json_list "$FRONTEND_ORIGINS" "/auth/return"),
   "webOrigins": $(json_list "$FRONTEND_ORIGINS" ""),
   "attributes": {
     "pkce.code.challenge.method": "S256",
-    "post.logout.redirect.uris": "$POST_LOGOUT_REDIRECT_URIS/*"
+    "post.logout.redirect.uris": "$POST_LOGOUT_REDIRECT_URIS"
   }
 }
 EOF
@@ -173,10 +188,14 @@ cat > "$TMP/platform.json" <<EOF
 }
 EOF
 ensure_client "$PLATFORM_CLIENT_ID" "$TMP/platform.json"
-# accounts only: create, update, verify, enable/disable users. No realm, client, role or group admin.
-kc add-roles -r "$REALM" --uusername "service-account-$PLATFORM_CLIENT_ID"   --cclientid realm-management --rolename view-users
-kc add-roles -r "$REALM" --uusername "service-account-$PLATFORM_CLIENT_ID"   --cclientid realm-management --rolename manage-users
-log "platform client ensured, service account restricted to view-users + manage-users"
+# accounts (create, update, verify, enable/disable users), plus the mirror of PostgreSQL:
+#   - domains: the frontend client's redirect URIs and web origins follow the organizations' addresses
+#   - roles: groups tenants/<handle>/{ORG_ADMIN,MANAGER,AGENT,CITIZEN} (read-only copy of the memberships)
+# No realm admin and no realm role.
+for role in view-users manage-users query-groups view-clients manage-clients; do
+  kc add-roles -r "$REALM" --uusername "service-account-$PLATFORM_CLIENT_ID" --cclientid realm-management --rolename "$role"
+done
+log "platform client ensured: users, groups mirror, frontend client origins"
 
 ensure_audience_mapper frontend
 ensure_audience_mapper "$BACKEND_CLIENT_ID"

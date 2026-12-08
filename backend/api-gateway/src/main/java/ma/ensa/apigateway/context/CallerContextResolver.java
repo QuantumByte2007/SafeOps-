@@ -21,6 +21,10 @@ public interface CallerContextResolver {
         return resolve(user, requestedOrganization);
     }
 
+    default boolean citizenMembership(TenantContext citizen, boolean enroll) { return false; }
+
+    default String tenantForHost(String host) { return null; }
+
     class PlatformUnavailableException extends RuntimeException {
         public PlatformUnavailableException(String message, Throwable cause) {
             super(message, cause);

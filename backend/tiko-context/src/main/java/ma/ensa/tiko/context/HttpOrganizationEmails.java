@@ -1,6 +1,9 @@
 package ma.ensa.tiko.context;
 
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
+
+import java.time.Duration;
 
 import java.util.Map;
 
@@ -21,7 +24,10 @@ public class HttpOrganizationEmails implements OrganizationEmails {
     @Override
     public void send(String organizationId, String recipient, String subject, String body) {
         if (http == null) {
-            http = RestClient.builder().build();
+            var factory = new SimpleClientHttpRequestFactory();
+            factory.setConnectTimeout(Duration.ofSeconds(2));
+            factory.setReadTimeout(Duration.ofSeconds(3));
+            http = RestClient.builder().requestFactory(factory).build();
         }
         String path = "/internal/organizations/" + organizationId + "/emails";
         Map<String, String> headers = signer.sign(TenantContext.service(serviceName), "POST", path);

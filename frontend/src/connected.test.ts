@@ -24,7 +24,7 @@ describe('the organization space, the signup and the platform console use the re
   });
 
   it('no PROTOTYPE label and no prototype store on the connected screens', () => {
-    for (const file of ['./org/OrgSpace.tsx', './org/Dashboard.tsx', './org/Sites.tsx', './org/Team.tsx', './org/Queues.tsx',
+    for (const file of ['./org/OrgSpace.tsx', './org/Dashboard.tsx', './org/Workspace.tsx', './org/ScheduleEditor.tsx', './customer/PublicWorkspace.tsx', './org/Team.tsx', './org/Queues.tsx',
       './org/Counter.tsx', './org/Appointments.tsx', './org/Plan.tsx', './org/Stats.tsx', './org/Audit.tsx', './org/DataAndSupport.tsx',
       './org/DowngradeChoice.tsx', './billing/FakeCheckout.tsx', './org/StaffLogin.tsx', './signup/Signup.tsx', './platform/PlatformConsole.tsx']) {
       const text = source(file);

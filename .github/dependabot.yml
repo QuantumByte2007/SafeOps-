@@ -17,7 +17,7 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: maven
-    directory: /backend/platform-service
+    directory: /backend/organization-service
     schedule:
       interval: weekly
   - package-ecosystem: maven
@@ -45,7 +45,7 @@ updates:
     schedule:
       interval: weekly
   - package-ecosystem: docker
-    directory: /backend/platform-service
+    directory: /backend/organization-service
     schedule:
       interval: weekly
   - package-ecosystem: docker

@@ -88,8 +88,10 @@ class EndpointIsolationTest {
             entry("PUT /api/queues/{id}", t -> put("/api/queues/" + t.queue()).contentType(MediaType.APPLICATION_JSON).content(QUEUE_BODY)),
             entry("DELETE /api/queues/{id}", t -> delete("/api/queues/" + t.queue())),
             entry("GET /api/queues/{id}/counter", t -> get("/api/queues/" + t.queue() + "/counter")),
+            entry("GET /api/queues/{id}/check-in-code", t -> get("/api/queues/" + t.queue() + "/check-in-code")),
             entry("POST /api/queues/{id}/call-next", t -> post("/api/queues/" + t.queue() + "/call-next")),
             entry("PUT /api/queues/{id}/status", t -> put("/api/queues/" + t.queue() + "/status").contentType(MediaType.APPLICATION_JSON).content("{\"open\":false}")),
+            entry("POST /api/tickets/{id}/start", t -> post("/api/tickets/" + t.calledTicket() + "/start")),
             entry("POST /api/tickets/{id}/served", t -> post("/api/tickets/" + t.calledTicket() + "/served")),
             entry("POST /api/tickets/{id}/no-show", t -> post("/api/tickets/" + t.calledTicket() + "/no-show")),
             entry("GET /api/site-hours/{siteId}", t -> get("/api/site-hours/" + t.site())),
@@ -100,7 +102,31 @@ class EndpointIsolationTest {
             entry("GET /api/stats", t -> get("/api/stats").param("siteId", t.site())),
             entry("GET /api/stats/full", t -> get("/api/stats/full").param("siteId", t.site()).param("from", "2026-11-01").param("to", "2026-11-30")),
             entry("PUT /api/site-hours/{siteId}", t -> put("/api/site-hours/" + t.site()).contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"intervals\":[{\"dayOfWeek\":2,\"opensAt\":\"09:00\",\"closesAt\":\"10:00\"}]}")));
+                    .content("{\"intervals\":[{\"dayOfWeek\":2,\"opensAt\":\"09:00\",\"closesAt\":\"10:00\"}]}")),
+            // supervision: who is at which counter, which counters are busy (lists of the caller's scope only)
+            entry("GET /api/queues/counter-presence", t -> get("/api/queues/counter-presence")),
+            entry("GET /api/queues/occupied-counters", t -> get("/api/queues/occupied-counters")),
+            // a walk-in registered at the desk, by the queue's public code
+            entry("POST /api/queues/assisted-arrivals", t -> post("/api/queues/assisted-arrivals").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"queueCode\":\"code-" + t.site() + "\",\"name\":\"Visiteur\",\"requestId\":\"" + UUID.randomUUID() + "\"}")));
+
+    /**
+     * The citizen's own tickets: reached with a CITIZEN context only (the gateway checks the
+     * enrolment); staff and forged callers are refused below. Ownership is covered by
+     * AppointmentArrivalOwnerTest and scripts/e2e/scenario.py (sections 4 and 6).
+     */
+    static final Map<String, java.util.function.Supplier<MockHttpServletRequestBuilder>> CITIZEN = Map.of(
+            "GET /api/citizen/tickets", () -> get("/api/citizen/tickets"),
+            "POST /api/citizen/tickets/{code}", () -> post("/api/citizen/tickets/code-site-b1").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"name\":\"x\",\"proof\":\"forged\",\"requestId\":\"" + UUID.randomUUID() + "\"}"));
+
+    /**
+     * The agent's own desk: needs the agent's stations from organization-service, so it is
+     * exercised end to end by scripts/e2e/scenario.py (section 5). Here: only an AGENT, signed.
+     */
+    static final Map<String, java.util.function.Supplier<MockHttpServletRequestBuilder>> AGENT_ONLY = Map.of(
+            "POST /api/queues/agent-desk", () -> post("/api/queues/agent-desk").contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"counterId\":\"" + UUID.randomUUID() + "\",\"paused\":false,\"release\":false}"));
 
     @Autowired
     WebApplicationContext context;
@@ -128,16 +154,23 @@ class EndpointIsolationTest {
      * Customers (no account): the QR code's queue code and the ticket id are the only keys; no
      * organization or site id is ever sent. Covered by PublicQueueTest (real status, read-only).
      */
-    static final java.util.Set<String> PUBLIC = java.util.Set.of("GET /api/public/queues/{code}", "POST /api/public/queues/{code}/tickets",
-            "GET /api/public/tickets/{id}", "POST /api/public/tickets/{id}/cancel");
+    static final java.util.Set<String> PUBLIC = java.util.Set.of("GET /api/public/queues/{code}", "GET /api/public/organizations/{slug}/queues", "POST /api/public/queues/{code}/tickets",
+            "GET /api/public/tickets/{id}", "POST /api/public/tickets/{id}/cancel",
+            "POST /api/public/tickets/{id}/departure");
     /** platform-service only (signed SERVICE caller), see PublicQueueTest. */
-    static final java.util.Set<String> SERVICE = java.util.Set.of("POST /internal/organizations/{organizationId}/purge");
+    static final java.util.Set<String> SERVICE = java.util.Set.of("POST /internal/organizations/{organizationId}/purge", "GET /internal/booking-queue", "GET /internal/queue-reference", "POST /internal/appointment-arrivals",
+            "POST /internal/tickets/queues/{code}", "GET /internal/tickets/{id}", "POST /internal/tickets/{id}/cancel",
+            "POST /internal/tickets/{id}/departure",
+            // appointment-service (staff booking), notification-service (ticket stream), organization-service (provisioning)
+            "GET /internal/staff-booking-queue", "GET /internal/ticket-stream/{id}", "POST /internal/service-queues");
 
     @Test
     void everyEndpointHasAnAttackCase() {
         java.util.Set<String> classified = new java.util.TreeSet<>(CASES.keySet());
         classified.addAll(PUBLIC);
         classified.addAll(SERVICE);
+        classified.addAll(CITIZEN.keySet());
+        classified.addAll(AGENT_ONLY.keySet());
         assertThat(endpoints()).as("endpoints of the service vs attack cases in this test")
                 .containsExactlyInAnyOrderElementsOf(classified);
     }
@@ -187,14 +220,23 @@ class EndpointIsolationTest {
         for (TenantContext caller : List.of(ADMIN_A, MANAGER_A1)) {
             for (String endpoint : CASES.keySet()) {
                 resetData();
+                if (endpoint.equals("POST /api/tickets/{id}/served")) {
+                    mvc.perform(post("/api/tickets/" + A1.calledTicket() + "/start").with(signedAs(AGENT_A1)));
+                }
                 MvcResult result = mvc.perform(CASES.get(endpoint).apply(A1).with(signedAs(caller))).andReturn();
                 int status = result.getResponse().getStatus();
-                if (endpoint.equals("POST /api/tickets/{id}/transfer")) {
+                if (endpoint.equals("POST /api/tickets/{id}/start") || endpoint.equals("POST /api/tickets/{id}/served")
+                        || endpoint.equals("POST /api/tickets/{id}/no-show")) {
+                    // only the agent who called the ticket acts on it
+                    assertThat(status).as(endpoint).isEqualTo(403);
+                } else if (endpoint.equals("POST /api/tickets/{id}/transfer")) {
                     // reached the ticket, refused by the rule: it is already in that queue
                     assertThat(result.getResponse().getContentAsString()).as(endpoint).contains("INVALID");
                 } else if (endpoint.equals("GET /api/export/full") && caller == MANAGER_A1) {
                     // the full export is the ORG_ADMIN's
                     assertThat(status).as(endpoint).isEqualTo(403);
+                } else if (endpoint.equals("POST /api/queues/{id}/call-next")) {
+                    assertThat(result.getResponse().getContentAsString()).as(endpoint).contains("COUNTER_OCCUPIED");
                 } else if (endpoint.equals("DELETE /api/queues/{id}")) {
                     // reached the queue and refused by the business rule: it has tickets
                     assertThat(result.getResponse().getContentAsString()).as(endpoint).contains("QUEUE_HAS_TICKETS");
@@ -206,6 +248,34 @@ class EndpointIsolationTest {
         resetData();
         assertThat(mvc.perform(get("/api/queues").param("siteId", A1.site()).with(signedAs(AGENT_A1))).andReturn()
                 .getResponse().getContentAsString()).contains("queue-site-a1");
+    }
+
+    @Test
+    void staffCannotUseTheCitizenOrAnotherAgentsEndpoints() throws Exception {
+        String before = snapshot(B1.site());
+        for (TenantContext staff : List.of(ADMIN_A, MANAGER_A1, AGENT_A1)) {
+            for (var endpoint : CITIZEN.entrySet()) {
+                resetData();
+                int status = mvc.perform(endpoint.getValue().get().with(signedAs(staff))).andReturn().getResponse().getStatus();
+                assertThat(status).as(staff.role() + " " + endpoint.getKey()).isIn(403, 404);
+            }
+        }
+        for (TenantContext notAnAgent : List.of(ADMIN_A, MANAGER_A1)) {
+            for (var endpoint : AGENT_ONLY.entrySet()) {
+                int status = mvc.perform(endpoint.getValue().get().with(signedAs(notAnAgent))).andReturn().getResponse().getStatus();
+                assertThat(status).as(notAnAgent.role() + " " + endpoint.getKey()).isEqualTo(403);
+            }
+        }
+        TenantContext claimed = new TenantContext("attacker", "x@b.test", "org-b", "ACTIVE", "CITIZEN", List.of(), false);
+        ContextSigner otherKey = new ContextSigner("another-key-not-shared-with-the-gateway-123", Clock.systemUTC(), Duration.ofSeconds(30));
+        for (var endpoint : java.util.stream.Stream.concat(CITIZEN.entrySet().stream(), AGENT_ONLY.entrySet().stream()).toList()) {
+            int status = mvc.perform(endpoint.getValue().get().with(r -> {
+                otherKey.sign(claimed, r.getMethod(), r.getRequestURI()).forEach(r::addHeader);
+                return r;
+            })).andReturn().getResponse().getStatus();
+            assertThat(status).as(endpoint.getKey() + " with forged headers").isEqualTo(401);
+        }
+        assertThat(snapshot(B1.site())).isEqualTo(before);
     }
 
     @Test
@@ -291,7 +361,7 @@ class EndpointIsolationTest {
 
     static void resetData() throws Exception {
         try (Connection c = QueueTestDatabase.superuser(URL); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE ticket, weekly_hours, service_queue, establishment");
+            s.execute("TRUNCATE ticket, weekly_hours, service_queue, establishment CASCADE");
             for (Target t : List.of(A1, A2, B1)) {
                 s.execute("INSERT INTO establishment (id, organization_id, site_id, active) VALUES ('%s', '%s', '%s', true)".formatted(t.site(), t.org(), t.site()));
                 s.execute(("INSERT INTO service_queue (id, establishment_id, organization_id, site_id, name, prefix, avg_service_minutes, counter, last_number, is_open, public_code)"

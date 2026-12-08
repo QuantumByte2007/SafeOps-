@@ -286,13 +286,14 @@ function ActivatingStep({ draft }: { draft: SignupDraft }) {
 function OnboardingStep() {
   const t = useT();
   const signedIn = useApi(() => accessToken().then(token => token !== null), []);
-  const sites = useApi(() => (signedIn.data ? api.sites() : Promise.resolve(null)), [signedIn.data]);
+  const profile = useApi(() => (signedIn.data ? api.workspace() : Promise.resolve(null)), [signedIn.data]);
+  const progress = useApi(() => (signedIn.data ? api.workspaceProgress() : Promise.resolve(null)), [signedIn.data]);
   const [part, setPart] = useState(0);
   const [values, setValues] = useState({ siteName: '', city: '', address: '', queueName: '', prefix: 'A', inviteEmail: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState<{ invited: { email: string; temporaryPassword: string } | null } | null>(null);
-  const field = (name: keyof typeof values) => ({ name, value: values[name], onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValues(v => ({ ...v, [name]: e.target.value })) });
+  const field = (name: keyof typeof values) => ({ name, value: values[name] || (name === 'siteName' ? profile.data?.name ?? '' : ''), onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValues(v => ({ ...v, [name]: e.target.value })) });
 
   if (signedIn.data === undefined) return <p className="muted">{t('common.loading')}</p>;
   if (!signedIn.data) {
@@ -313,41 +314,44 @@ function OnboardingStep() {
       </div>
     );
   }
-  if (sites.error) return <ErrorNote error={sites.error} />;
-  if (!sites.data) return <p className="muted">{t('common.loading')}</p>;
-  // while the wizard itself creates the first site, the reload must not show "already done"
-  if (sites.data.length > 0 && !busy) {
-    return <div className="soft-card signup-center"><StepHead step="onboarding" title={t('signup.onboarding.already')} /><Link href="/app/dashboard" className="btn-dark">{t('signup.onboarding.open')} <ArrowRight size={15} /></Link></div>;
+  if (profile.error || progress.error) return <ErrorNote error={profile.error ?? progress.error} />;
+  if (!profile.data || !progress.data) return <p className="muted">{t('common.loading')}</p>;
+  if (progress.data.step === 3 && !busy) {
+    return <div className="soft-card signup-center">
+      <StepHead step="onboarding" title={t('signup.onboarding.already')} />
+      <Link href="/app/dashboard" className="btn-dark">{t('signup.onboarding.open')} <ArrowRight size={15} /></Link>
+    </div>;
   }
+  const currentPart = Math.min(2, Math.max(part, progress.data.step));
   const next = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (part < 2) { setPart(part + 1); return; }
+    if (currentPart < 2) { setPart(currentPart + 1); return; }
     setBusy(true); setError(null);
-    api.onboarding(values).then(setDone).catch(setError).finally(() => setBusy(false));
+    api.onboarding({ ...values, siteName: values.siteName || profile.data?.name || "" }).then(setDone).catch(setError).finally(() => setBusy(false));
   };
   const parts: TKey[] = ['signup.onboarding.part1', 'signup.onboarding.part2', 'signup.onboarding.part3'];
   return (
     <>
       <StepHead step="onboarding" title={t('signup.onboarding.title')} text={t('signup.onboarding.text')} />
-      <div className="wizard-tabs">{parts.map((key, i) => <span key={key} className={i === part ? 'active' : i < part ? 'done' : ''}>{i + 1}. {t(key)}</span>)}</div>
+      <div className="wizard-tabs">{parts.map((key, i) => <span key={key} className={i === currentPart ? 'active' : i < currentPart ? 'done' : ''}>{i + 1}. {t(key)}</span>)}</div>
       <form className="soft-card signup-form" onSubmit={next}>
-        {part === 0 && <>
+        {currentPart === 0 && <>
           <label>{t('signup.onboarding.siteName')}<input required maxLength={120} {...field('siteName')} /></label>
           <label>{t('org.sites.city')}<input required maxLength={80} {...field('city')} /></label>
           <label>{t('org.sites.address')}<input required maxLength={200} {...field('address')} /></label>
         </>}
-        {part === 1 && <>
+        {currentPart === 1 && <>
           <label>{t('signup.onboarding.queueName')}<input required maxLength={80} placeholder={t('signup.onboarding.queuePlaceholder')} {...field('queueName')} /></label>
           <label>{t('org.queues.prefix')}<input required pattern="[A-Za-z0-9]{1,4}" {...field('prefix')} /></label>
         </>}
-        {part === 2 && <>
+        {currentPart === 2 && <>
           <label>{t('signup.onboarding.invite')}<input type="email" placeholder={t('signup.onboarding.invitePlaceholder')} {...field('inviteEmail')} /></label>
           <p className="muted small-print">{t('signup.onboarding.inviteHint')}</p>
         </>}
         <ErrorNote error={error} />
         <div className="signup-actions">
-          {part > 0 ? <button type="button" className="btn-light" onClick={() => setPart(part - 1)}><ArrowLeft size={15} /> {t('common.back')}</button> : <span />}
-          <button type="submit" className="btn-dark" disabled={busy} data-testid="onboarding-next">{part < 2 ? t('common.next') : busy ? t('common.wait') : t('signup.onboarding.finish')} <ArrowRight size={15} /></button>
+          {currentPart > (progress.data?.step ?? 0) ? <button type="button" className="btn-light" onClick={() => setPart(currentPart - 1)}><ArrowLeft size={15} /> {t('common.back')}</button> : <span />}
+          <button type="submit" className="btn-dark" disabled={busy} data-testid="onboarding-next">{currentPart < 2 ? t('common.next') : busy ? t('common.wait') : t('signup.onboarding.finish')} <ArrowRight size={15} /></button>
         </div>
       </form>
     </>

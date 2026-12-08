@@ -35,6 +35,7 @@ public class ServiceQueue {
     // the counter that serves this queue, shown to the customer when called
     private String counter;
     private int lastNumber;
+    private java.util.UUID serviceDefinitionId;
 
     @Column(name = "is_open", nullable = false)
     private boolean open = true;
@@ -86,6 +87,14 @@ public class ServiceQueue {
         this.avgServiceMinutes = avgServiceMinutes;
         this.counter = counter;
     }
+
+    void linkServiceDefinition(java.util.UUID id) { this.serviceDefinitionId = id; }
+
+    boolean isPublished(ma.ensa.tiko.context.QueueServicePolicy policy) {
+        return policy.active() && (serviceDefinitionId == null || policy.name() != null);
+    }
+
+    boolean hasBookingSchedule() { return establishment.hasBookingSchedule(); }
 
     public Long getId() { return id; }
     public String getOrganizationId() { return organizationId; }

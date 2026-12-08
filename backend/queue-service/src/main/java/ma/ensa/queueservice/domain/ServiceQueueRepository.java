@@ -12,10 +12,14 @@ import java.util.Optional;
 /** Every query here is filtered by row-level security: only the caller's organization and sites. */
 public interface ServiceQueueRepository extends JpaRepository<ServiceQueue, Long> {
 
+    Optional<ServiceQueue> findByOrganizationIdAndServiceDefinitionId(String organizationId, java.util.UUID serviceDefinitionId);
+
     List<ServiceQueue> findBySiteIdOrderByIdAsc(String siteId);
 
     /** Visible only when tiko.lookup is this code (policy public_lookup) or to the site's staff. */
     Optional<ServiceQueue> findByPublicCode(String publicCode);
+
+    java.util.List<ServiceQueue> findByOrganizationIdOrderByNameAscIdAsc(String organizationId);
 
     // ticket numbers come from the queue row: two tickets taken at the same time must not both
     // read the same lastNumber

@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Asks for the e-mail and the password (the password is typed hidden), puts them in this
-  process's environment only, and runs the one-time bootstrap in the platform-service image.
+  process's environment only, and runs the one-time bootstrap in the organization-service image.
   Nothing is written to .env or to a file; the password goes to Keycloak only.
   The stack must be running (scripts\start.ps1).
 #>
@@ -19,7 +19,7 @@ if (-not $env:SUPER_ADMIN_PASSWORD) {
 }
 try {
   docker compose run --rm --no-deps -e SUPER_ADMIN_EMAIL -e SUPER_ADMIN_PASSWORD -e SUPER_ADMIN_NAME `
-    platform-service --platform.bootstrap.super-admin=true --spring.main.web-application-type=none --platform.billing.scheduler-enabled=false
+    organization-service --platform.bootstrap.super-admin=true --spring.main.web-application-type=none --platform.billing.scheduler-enabled=false
   switch ($LASTEXITCODE) {
     0 { Write-Host 'SUPER_ADMIN created. Sign in at the web app with that e-mail.' }
     3 { Write-Host 'A SUPER_ADMIN already exists: nothing created.' }

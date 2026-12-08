@@ -3,35 +3,56 @@
  * (/q/:code) or by a link (/t/:id for a ticket, /rdv/:token for an appointment). The page only
  * sends the code it was given; the organization and the site are found by the server.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'wouter';
 import { ArrowRight, CalendarDays, Check, CheckCircle2, Clock3, MapPin, ShieldCheck, Ticket as TicketIcon, Users } from 'lucide-react';
-import { api, type OrgType, type Ticket } from '../api';
+import { ApiError, api, type LiveTicket, type OrgType, type Ticket } from '../api';
 import { VocabularyProvider, errorText, formatDate, formatTime, useT } from '../i18n';
+import { useLiveUpdates } from '../shared/use-live-updates';
 import { useApi } from '../shared/use-api';
-import { addDays, casablancaTime, today } from '../clock';
+import { addDays, casablancaTime, dayOf, today } from '../clock';
 import { Brand, ConfirmDialog, ErrorNote, Pill, PrototypeTag } from '../shared/ui';
 
-function CustomerShell({ children }: { children: ReactNode }) {
+import { CitizenNavigation } from './CitizenDirectory';
+import { workspaceTheme } from '../shared/workspace-theme';
+import { tenantHost, type TenantHost } from './tenant-host';
+
+/** The organization a citizen page speaks for: its own name and logo, never the provider's. */
+function OrganizationMark({ organization }: { organization: Pick<TenantHost, 'name' | 'logoUrl'> }) {
+  return <Link href="/" className="brand tenant-brand" data-testid="tenant-brand">
+    {organization.logoUrl && <img className="org-mark tiny" src={organization.logoUrl} alt="" referrerPolicy="no-referrer" />}
+    <span className="brand-word">{organization.name}</span>
+  </Link>;
+}
+
+export function CustomerShell({ children, demo = true, color, organization }: {
+  children: ReactNode; demo?: boolean; color?: string; organization?: Pick<TenantHost, 'name' | 'logoUrl'>;
+}) {
   const t = useT();
+  // on an organization's own address the page carries that organization's name and colors only
+  const host = useApi(() => demo ? Promise.resolve(null) : tenantHost(), [demo]);
+  const owner = organization ?? host.data ?? undefined;
+  const neutral = !demo && (owner != null || host.loading);
+  // the browser tab names the organization too
+  useEffect(() => { if (owner?.name) document.title = owner.name; }, [owner?.name]);
   return (
-    <div className="client-app">
-      <header className="client-top"><Brand /><PrototypeTag /></header>
+    <div className="client-app" {...workspaceTheme(color ?? host.data?.color)}>
+      <header className="client-top">{owner ? <OrganizationMark organization={owner} /> : !neutral && <Brand />}{demo && <PrototypeTag />}</header>
       <main className="client-main customer-main">{children}</main>
-      <footer className="customer-foot">{t('customer.footer')}</footer>
+      <footer className="customer-foot">{owner ? owner.name : neutral ? '' : t('customer.footer')}</footer>
     </div>
   );
 }
 
 /** Same neutral page whatever the reason (suspended, not paid, closed account). */
-function Unavailable() {
+function Unavailable({ demo = true }: { demo?: boolean }) {
   const t = useT();
-  return <CustomerShell><div className="empty-state" data-testid="service-unavailable"><div className="empty-icon"><Clock3 size={24} /></div><h1>{t('customer.unavailable.title')}</h1><p className="muted">{t('customer.unavailable.text')}</p></div></CustomerShell>;
+  return <CustomerShell demo={demo}><div className="empty-state" data-testid="service-unavailable"><div className="empty-icon"><Clock3 size={24} /></div><h1>{t('customer.unavailable.title')}</h1><p className="muted">{t('customer.unavailable.text')}</p></div></CustomerShell>;
 }
 
-function Loading({ error }: { error: unknown }) {
+function Loading({ error, demo = true }: { error: unknown; demo?: boolean }) {
   const t = useT();
-  return <CustomerShell><div className="empty-state"><p className="muted">{error ? errorText(t, error) : t('common.loading')}</p></div></CustomerShell>;
+  return <CustomerShell demo={demo}><div className="empty-state"><p className="muted">{error ? errorText(t, error) : t('common.loading')}</p></div></CustomerShell>;
 }
 
 function WithVocabulary({ type, children }: { type: OrgType; children: ReactNode }) {
@@ -101,41 +122,269 @@ export function TicketPage({ id }: { id: string }) {
   return <WithVocabulary type={ticket.data.orgType}><TicketContent ticket={ticket.data} /></WithVocabulary>;
 }
 
-function TicketContent({ ticket }: { ticket: Ticket }) {
+export function LiveTicketPage({ id }: { id: string }) {
+  const ticket = useApi(() => api.liveTicket(id), [id]);
+  useLiveUpdates('/api/public/live/tickets/' + encodeURIComponent(id), ticket.reload);
+  if (!ticket.data) return <CustomerShell demo={false}><CitizenNavigation current="ticket" />
+    <section className="soft-card book-card" aria-live="polite">
+      <h1>Mon ticket</h1>
+      <ErrorNote error={ticket.error} />
+      {ticket.error != null ? <button className="btn-light" onClick={ticket.reload}>Réessayer</button> : <p>Chargement du ticket…</p>}
+    </section>
+  </CustomerShell>;
+  return <TicketContent key={id} ticket={ticket.data} demo={false} />;
+}
+
+function walkInRequestId() {
+  const bytes = window.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+export function LiveQueuePage({ code, authenticated = false }: { code: string; authenticated?: boolean }) {
+  const [requestId] = useState(walkInRequestId);
+  const t = useT();
+  const [, navigate] = useLocation();
+  const { data: queue, error: loadError } = useApi(() => api.liveQueue(code), [code]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+
+  if (!queue) return <Loading error={loadError} demo={false} />;
+  if (!queue.available) return <Unavailable demo={false} />;
+  const proof = new URLSearchParams(window.location.search).get('proof') ?? undefined;
+  const missingArrival = queue.arrivalRequired && !proof;
+
+  async function take(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      const name = String(fields.get('name') ?? '');
+      const ticket = authenticated ? await api.takeCitizenTicket(code,name,proof,requestId)
+        : await api.takeLiveTicket(code,name,String(fields.get('email') ?? ''),proof,requestId);
+      navigate(`/ticket/${ticket.id}`);
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <CustomerShell demo={false} color={queue.color}>
+      <form className="soft-card queue-picker" onSubmit={take}>
+        <h1>{queue.queueName}</h1>
+        <p>{t('customer.queue.people', { n: queue.waiting })} · {queue.estimatedWaitMinutes == null ? 'Estimation indisponible' : t('common.minutes', { n: queue.estimatedWaitMinutes })}</p>
+        <label className="appointment-field">{t('customer.queue.nameLabel')}<input name="name" maxLength={80} /></label>
+        {!authenticated && <label className="appointment-field">{t('customer.queue.emailOptional')}<input name="email" type="email" maxLength={254} /></label>}
+        {!queue.open && <p role="alert">{t('error.QUEUE_CLOSED')}</p>}
+        {missingArrival && <p>{t('customer.arrival.scanRequired')}</p>}
+        <ErrorNote error={error} />
+        {queue.appointmentEnabled !== false && <Link href={'/queue/' + code + '/book'} className="btn-light">{t('customer.queue.book')}</Link>}
+        <button className="btn-dark full-width" disabled={busy || !queue.open || missingArrival}>{t(busy ? 'common.wait' : 'customer.queue.take')}</button>
+      </form>
+    </CustomerShell>
+  );
+}
+
+export function LiveBookingPage({ code, citizenEmail }: { code: string; citizenEmail?: string }) {
+  const t = useT();
+  const [, navigate] = useLocation();
+  const [day, setDay] = useState(today);
+  const [selection, setSelection] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  // until the citizen picks a date, open on the first day with a free slot (today may be over)
+  const [searching, setSearching] = useState(true);
+  const slots = useApi(() => api.liveSlots(code, day).then(found => ({ ...found, forDay: day })), [code, day]);
+  const available = slots.data?.available.filter(at => at && dayOf(at) === day) ?? [];
+  const selected = available.includes(selection) ? selection : '';
+  useEffect(() => {
+    if (!searching || slots.loading) return;
+    if (!slots.error && slots.data?.forDay !== day) return; // the answer for the previous day
+    if (slots.error || available.length > 0 || day >= addDays(today(), 14)) setSearching(false);
+    else setDay(addDays(day, 1));
+  }, [searching, slots.loading, slots.error, slots.data, available.length, day]);
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || busy) return;
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      const input = {
+        name: String(fields.get('name') ?? ''),
+        email: String(fields.get('email') ?? ''),
+        reason: String(fields.get('reason') ?? ''),
+        startsAt: selected,
+      };
+      if (citizenEmail !== undefined) {
+        await api.bookAsCitizen(code, input);
+        navigate('/citizen', { replace: true });
+      } else {
+        const booking = await api.bookLive(code, input);
+        navigate('/booking/' + booking.token, { replace: true });
+      }
+    } catch (failure) {
+      setError(failure);
+      slots.reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <CustomerShell demo={false} color={slots.data?.color}>
+    <Link href={'/queue/' + code} className="back-link">{t('customer.booking.back')}</Link>
+    <form className="soft-card book-card booking-form" onSubmit={submit}>
+      <h1>{t('customer.booking.title')}</h1>
+      {citizenEmail === undefined && <Link href={'/citizen/book/' + encodeURIComponent(code)}
+        className="btn-light">{t('customer.citizen.bookWithAccount')}</Link>}
+      {slots.data && <p>{slots.data.queueName}</p>}
+      <label className="appointment-field">{t('customer.booking.date')}<input type="date" min={today()}
+        max={addDays(today(), 30)} required value={day} onChange={event => {
+          if (event.target.value) setDay(event.target.value);
+          setSearching(false);
+          setSelection('');
+          setError(null);
+        }} /></label>
+      <div className="slots-row">
+        {available.map(at => <button type="button" key={at} aria-pressed={at === selected}
+          className={'slot' + (at === selected ? ' selected' : '')} onClick={() => setSelection(at)}>{formatTime(at)}</button>)}
+      </div>
+      {!searching && !slots.loading && !slots.error && available.length === 0 && <p>{t('customer.booking.noSlots')}</p>}
+      <label className="appointment-field">{t('customer.booking.name')}<input name="name" required maxLength={120} /></label>
+      <label className="appointment-field">{t('customer.booking.email')}<input name="email" type="email" required maxLength={254} defaultValue={citizenEmail} /></label>
+      <label className="appointment-field">{t('customer.booking.reason')}<input name="reason" maxLength={500} /></label>
+      <ErrorNote error={error ?? slots.error} />
+      <button className="btn-dark full-width" disabled={!selected || busy}>{t(busy ? 'common.wait' : 'customer.booking.submit')}</button>
+    </form>
+  </CustomerShell>;
+}
+
+export function LiveManagePage({ token }: { token: string }) {
+  const t = useT();
+  const appointment = useApi(() => api.findLiveAppointment(token), [token]);
+  const [error, setError] = useState<unknown>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  if (!appointment.data) return <Loading error={appointment.error} demo={false} />;
+  const { startsAt, status, ticketId } = appointment.data;
+
+  async function cancel() {
+    setConfirm(false);
+    setBusy(true);
+    setError(null);
+    try {
+      await api.cancelLiveAppointment(token);
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <CustomerShell demo={false}>
+    <article className="soft-card book-card booking-form">
+      <h1>{t('appointment.status.' + status as 'appointment.status.BOOKED')}</h1>
+      <p>{formatDate(startsAt)} <b>{formatTime(startsAt)}</b></p>
+      <p>{t('customer.manage.keepPrivate')}</p>
+      <ErrorNote error={error} />
+      {ticketId ? <Link href={'/ticket/' + ticketId} className="btn-dark">{t('customer.manage.openTicket')}</Link> :
+        status === 'BOOKED' && <p>{t('customer.manage.scanArrival')}</p>}
+      {status === 'BOOKED' && !ticketId && Date.parse(startsAt) > Date.now() &&
+        <button className="btn-light" onClick={() => setConfirm(true)} disabled={busy}>{t('customer.manage.cancel')}</button>}
+    </article>
+    {confirm && <ConfirmDialog title={t('customer.manage.cancelTitle')} message={t('customer.manage.cancelText')}
+      confirm={t('customer.manage.cancel')} onClose={() => setConfirm(false)} onConfirm={cancel} />}
+  </CustomerShell>;
+}
+
+/**
+ * The entrance QR code: the citizen confirms the arrival with the account the appointment was booked
+ * with (every booking needs one), or takes a ticket without appointment.
+ */
+export function LiveArrivalPage({ proof }: { proof: string }) {
+  const t = useT();
+  const organization = new URLSearchParams(window.location.search).get('organization');
+  const publicWorkspace = organization && /^org-[0-9a-f-]{36}$/.test(organization)
+    ? '/o/' + organization + '?proof=' + encodeURIComponent(proof) : null;
+  return <CustomerShell demo={false}>
+    <section className="soft-card book-card booking-form">
+      <h1>{t('customer.arrival.title')}</h1>
+      <Link href={'/citizen?proof=' + encodeURIComponent(proof)} className="btn-dark">{t('customer.citizen.arriveWithAccount')}</Link>
+      {publicWorkspace && <Link href={publicWorkspace} className="btn-light">{t('customer.arrival.walkIn')}</Link>}
+    </section>
+  </CustomerShell>;
+}
+
+function TicketContent({ ticket, demo = true }: { ticket: Ticket | LiveTicket; demo?: boolean }) {
   const t = useT();
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const live = ticket.status === 'WAITING' || ticket.status === 'CALLED';
-  const state = ticket.status === 'CALLED' ? 'turn' : ticket.status === 'WAITING' && ticket.position <= 2 ? 'near' : 'waiting';
-  const cancel = () => { setConfirm(false); api.cancelTicket(ticket.id).catch(setError); };
+  const [departing, setDeparting] = useState(false);
+  const [departureConfirmed, setDepartureConfirmed] = useState(false);
+  const departed = departureConfirmed || ('departedAt' in ticket && Boolean(ticket.departedAt));
+  const siteName = 'siteName' in ticket ? ticket.siteName : '';
+  const inService = ticket.status === 'IN_SERVICE';
+  const live = inService || ticket.status === 'WAITING' || ticket.status === 'CALLED';
+  const state = inService || ticket.status === 'CALLED' ? 'turn' : ticket.status === 'WAITING' && ticket.position <= 2 ? 'near' : 'waiting';
+  const cancel = () => { setConfirm(false); (demo ? api.cancelTicket(ticket.id) : api.cancelLiveTicket(ticket.id)).catch(setError); };
 
   if (!live) {
     const key = ticket.status === 'SERVED' ? 'customer.ticket.served' : ticket.status === 'NO_SHOW' ? 'customer.ticket.noShow' : 'customer.ticket.cancelled';
-    return <CustomerShell><div className="empty-state"><div className="empty-icon"><TicketIcon size={25} /></div><div className="label">{ticket.code}</div><h1>{t(key)}</h1><p className="muted">{ticket.siteName} · {ticket.queueName}</p></div></CustomerShell>;
+    const depart = async () => {
+      setDeparting(true);
+      setError(null);
+      try {
+        await api.confirmDeparture(ticket.id);
+        setDepartureConfirmed(true);
+      } catch (failure) {
+        setError(failure);
+      } finally {
+        setDeparting(false);
+      }
+    };
+    return <CustomerShell demo={demo}>{!demo && <CitizenNavigation current="ticket" />}<div className="empty-state">
+      <div className="empty-icon"><TicketIcon size={25} /></div><div className="label">{ticket.code}</div><h1>{t(key)}</h1>
+      <p className="muted">{siteName ? `${siteName} · ` : ''}{ticket.queueName}</p>
+      <ErrorNote error={error} />
+      {departed && <p role="status">{t('customer.ticket.departureConfirmed')}</p>}
+      {!demo && ticket.status === 'SERVED' && !ticket.readOnly && !departed &&
+        <button className="btn-dark" onClick={depart} disabled={departing}>{t('customer.ticket.confirmDeparture')}</button>}
+    </div></CustomerShell>;
   }
   return (
-    <CustomerShell>
+    <CustomerShell demo={demo}>
+      {!demo && <CitizenNavigation current="ticket" />}
       <div className="ticket-page-head"><div><div className="label">{t('customer.ticket.eyebrow')}</div><h1>{t('customer.ticket.title')}</h1></div></div>
       {ticket.readOnly && <div className="offline-alert"><Clock3 size={17} /><div><b>{t('customer.unavailable.title')}</b><span>{t('customer.ticket.readOnly')}</span></div></div>}
       <article className={`live-ticket soft-card ${state === 'near' ? 'near' : state === 'turn' ? 'turn' : ''}`}>
         <div className="live-ticket-top">
-          <span className="ticket-org"><span className="org-mark tiny" style={{ background: ticket.tint, color: ticket.color }}>{ticket.shortName}</span><span><b>{ticket.siteName}</b><small>{ticket.queueName}</small></span></span>
-          <Pill tone={state === 'near' ? 'amber' : 'green'}>{t(state === 'turn' ? 'customer.ticket.turn' : state === 'near' ? 'customer.ticket.near' : 'customer.ticket.inProgress')}</Pill>
+          <span className="ticket-org">{'shortName' in ticket && <span className="org-mark tiny" style={{ background: ticket.tint, color: ticket.color }}>{ticket.shortName}</span>}<span><b>{siteName || ticket.queueName}</b>{siteName && <small>{ticket.queueName}</small>}</span></span>
+          <Pill tone={state === 'near' ? 'amber' : 'green'}>{t(inService ? 'org.counter.inService' : state === 'turn' ? 'customer.ticket.turn' : state === 'near' ? 'customer.ticket.near' : 'customer.ticket.inProgress')}</Pill>
         </div>
         <div className="ticket-number-area">
           <div><small>{t('customer.ticket.number')}</small><strong data-testid="ticket-code">{ticket.code}</strong><span>{t('customer.ticket.takenAt', { time: formatTime(ticket.createdAt) })}</span></div>
           <div className={`progress-ring ${state === 'turn' ? 'complete' : ''}`}><div><b>{state === 'turn' ? '✓' : ticket.position}</b><small>{t('customer.ticket.position')}</small></div></div>
         </div>
-        <div className="ticket-status-message">
-          {state === 'turn'
-            ? <><CheckCircle2 size={19} /> {t('customer.ticket.goTo', { counter: ticket.counter })}</>
-            : <><Clock3 size={18} /> <span>{t('customer.ticket.waitLine', { position: ticket.position, minutes: ticket.estimatedWaitMinutes })}</span></>}
+        <div className="ticket-status-message" role="status">
+          {inService ? <><CheckCircle2 size={19} /> {t('org.counter.inService')}</> : state === 'turn'
+            ? <><CheckCircle2 size={19} /> {ticket.counter ? t('customer.ticket.goTo', { counter: ticket.counter }) : 'Guichet indisponible'}</>
+            : <><Clock3 size={18} /> <span>{ticket.estimatedWaitMinutes == null ? 'Estimation indisponible' : t('customer.ticket.waitLine', { position: ticket.position, minutes: ticket.estimatedWaitMinutes })}</span></>}
         </div>
+        {ticket.status === 'CALLED' && 'callExpiresAt' in ticket && ticket.callExpiresAt && <p>Présentez-vous avant {formatTime(ticket.callExpiresAt)}.</p>}
+        {ticket.status === 'WAITING' && !demo && <p className="muted">
+          {'estimatedAt' in ticket && ticket.estimatedAt ? 'Estimation mise à jour à ' + formatTime(ticket.estimatedAt) : 'Heure de mise à jour indisponible'}
+        </p>}
         <ErrorNote error={error} />
-        {!ticket.readOnly && <button className="cancel-link" onClick={() => setConfirm(true)}>{t('customer.ticket.cancel')}</button>}
+        {!ticket.readOnly && ticket.status === 'WAITING' && <button className="cancel-link" onClick={() => setConfirm(true)}>{t('customer.ticket.cancel')}</button>}
       </article>
       <div className="ticket-help soft-card"><div className="help-icon"><Users size={17} /></div><div><b>{t('customer.ticket.keepLinkTitle')}</b><p>{t('customer.ticket.keepLinkText')}</p></div></div>
-      <button className="proto-action" onClick={() => api.prototype.simulateCall(ticket.id)}>{t('proto.simulateCall')}</button>
+      {demo && <button className="proto-action" onClick={() => api.prototype.simulateCall(ticket.id)}>{t('proto.simulateCall')}</button>}
       {confirm && <ConfirmDialog title={t('customer.ticket.cancelTitle')} message={t('customer.ticket.cancelText')} confirm={t('customer.ticket.cancelConfirm')} onClose={() => setConfirm(false)} onConfirm={cancel} />}
     </CustomerShell>
   );

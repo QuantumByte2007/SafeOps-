@@ -10,7 +10,7 @@ browser ──► frontend :3000 ──/api──► api-gateway :8888          
    │                                    │  verifies the token, asks the   │
    │                                    │  platform for the membership,   │
    │                                    │  signs the caller context       │
-   │                                    ├── platform-service :8085 ──────┐│
+   │                                    ├── organization-service :8085 ──────┐│
    │                                    ├── queue-service :8081 ─────────┤│
    │                                    └── appointment-service :8082 ───┘│
    └──────────────► Keycloak :8080 ◄──────────────────────────────────────┘
@@ -21,12 +21,12 @@ browser ──► frontend :3000 ──/api──► api-gateway :8888          
                               platform        queue         appointments
 ```
 
-- **Keycloak** (one realm `tiko`, self-registration off) only says who the user is. Accounts are
-  created by platform-service (signup, staff invitations).
-- **platform-service** owns organizations, sites and memberships (role + explicit sites per
+- **Keycloak** (one realm `tiko`) identifies citizens and staff. Citizens can self-register. Staff accounts are
+  created by organization-service (signup, staff invitations).
+- **organization-service** owns organizations, sites and memberships (role + explicit sites per
   user and organization), the plan table, signup and e-mail verification.
 - **api-gateway** strips every incoming `X-Auth-*` header, verifies the bearer token, resolves the
-  caller's organization, role and sites from platform-service, and forwards them signed
+  caller's organization, role and sites from organization-service, and forwards them signed
   (HMAC-SHA256 over the context, method, path and time; 30 s validity).
 - **Isolation is central**: every service verifies the signature (shared `backend/tiko-context`
   library) and sets the caller's organization, role and sites on each database connection;
@@ -69,6 +69,34 @@ bash scripts/smoke.sh            # on a fresh stack
 bash scripts/smoke.sh --not-fresh
 ```
 
+### Citizen bookings and arrival
+
+The citizen area uses Keycloak sign-in and self-registration. A signed citizen context has no
+organization or staff permissions. Appointments booked from a citizen session are tied to its
+Keycloak subject. The citizen can see, cancel and check in for their own appointments in the
+account. Guest bookings continue to use their private links.
+
+- In **Sites**, a manager sets the weekly appointment hours in Casablanca time. Each queue
+  offers one appointment per 30-minute slot within those hours for the next 30 days.
+- In **Queues**, the public link and QR code open the walk-in queue. The same page offers
+  appointment booking. The confirmation page is a private link to keep for cancellation or arrival.
+- In **Counter**, an agent opens the queue and displays its rotating appointment QR code.
+  The citizen scans it and pastes their private booking link within 15 minutes of the appointment.
+  A repeated check-in retrieves the same ticket. An agent calls the first waiting ticket and
+  starts and completes each service. Completing a service calls the next ticket when the queue
+  is open. The citizen may confirm departure on the ticket page.
+- In Docker Compose, booking confirmations, call notices and completion notices are written
+  in the same database transaction as the business action. The producers relay them to RabbitMQ
+  and `notification-service` submits them to the organization e-mail sender with a delivery ID.
+  Broker failures leave events in the producers' outboxes. Failed deliveries that exhaust the
+  consumer's retries go to `tiko.notification.email.failed`. The local e-mail sender stores messages
+  in the organization's simulated e-mail outbox.
+- The public ticket API and post-check-in ticket issuance go through ticket-service. Queue-service
+  keeps authoritative ticket state and counter transitions in the same PostgreSQL transaction.
+- Public wait times use the internal estimation service. It receives queue counts and service timing,
+  without citizen data. The queue falls back to the same local calculation on timeout or outage.
+- QR codes contain the current web origin, so a phone needs an origin it can reach.
+
 ### Billing, statuses, and what is still simulated
 
 - **One status** per organization (`PENDING_PAYMENT`, `ACTIVE`, `PAST_DUE`, `SUSPENDED` with
@@ -110,7 +138,7 @@ You create the keys yourself; they go in `.env` (git-ignored), never in the repo
 
    It prints a signing secret (`whsec_...`): put it in `STRIPE_WEBHOOK_SECRET`.
 3. Give provisional prices, e.g. `PLATFORM_PROVISIONAL_PRICES=ESSENTIEL:19900,PRO:49900,MULTI_SITES:99900`.
-4. Restart platform-service (`docker compose up -d platform-service`). Its log says
+4. Restart organization-service (`docker compose up -d organization-service`). Its log says
    `payment provider: STRIPE`.
 5. Pay with Stripe's test card `4242 4242 4242 4242` (any future date, any CVC) on Stripe's page.
 
@@ -176,8 +204,8 @@ never edited once released.
 ## Keycloak setup
 
 `keycloak/bootstrap.sh` runs in the one-shot `keycloak-init` container after Keycloak is healthy.
-It converges the `tiko` realm (self-registration off, no role, no group, no user), the clients
-`frontend` (public, PKCE S256), `tiko-backend` (the gateway) and `tiko-platform` (platform-service,
+It converges the `tiko` realm (citizen self-registration, no role, no group, no user), the clients
+`frontend` (public, PKCE S256), `tiko-backend` (the gateway) and `tiko-platform` (organization-service,
 `view-users` + `manage-users` only), and the `tiko-api` audience. It writes each generated client
 secret to the volume of the service that owns it. It is safe to rerun:
 

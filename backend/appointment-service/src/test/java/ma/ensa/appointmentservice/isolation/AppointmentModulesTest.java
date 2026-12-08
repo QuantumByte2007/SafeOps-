@@ -66,7 +66,7 @@ class AppointmentModulesTest {
         FakeStanding.reset();
         FakeEmails.SENT.clear();
         try (Connection c = AppointmentTestDatabase.superuser(URL); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE appointment");
+            s.execute("TRUNCATE appointment CASCADE");
             for (String[] o : new String[][]{{"org-pro", "site-p"}, {"org-ess", "site-e"}}) {
                 // tomorrow morning (within 24h), in 2 days (too early to remind), and one without e-mail
                 s.execute(("INSERT INTO appointment (id, establishment_id, organization_id, site_id, queue_id, starts_at, reason, status, created_at, customer_name, customer_email) VALUES"

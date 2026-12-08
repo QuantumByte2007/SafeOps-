@@ -46,6 +46,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     public static final String CONTEXT = TenantContext.class.getName();
 
     private static final String BEARER = "Bearer ";
+    private static final PathPattern CITIZEN = new PathPatternParser().parse("/api/citizen/**");
 
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
@@ -56,6 +57,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final CallerContextResolver contexts;
     private final ContextSigner signer;
     private final List<PathPattern> publicPaths;
+
+    @org.springframework.beans.factory.annotation.Value("${tiko.tenant.domain:}")
+    private String tenantDomain = "";
 
     public JwtAuthenticationFilter(TokenAuthenticator authenticator, CallerContextResolver contexts, ContextSigner signer,
                                    JwtProperties properties) {
@@ -72,6 +76,21 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     FilterChain chain) throws ServletException, IOException {
 
         if (isPublic(request)) {
+            String path = pathWithinApplication(request);
+            if (!tenantDomain.isBlank() && !isPortalHost(request.getServerName())
+                    && path.startsWith("/api/public/organizations/")) {
+                String slug = path.substring("/api/public/organizations/".length()).split("/", 2)[0];
+                try {
+                    String tenant = contexts.tenantForHost(request.getServerName());
+                    if (tenant == null || !("org-" + tenant).equals(slug)) {
+                        refuse(response, HttpServletResponse.SC_NOT_FOUND, "NOT_FOUND");
+                        return;
+                    }
+                } catch (CallerContextResolver.PlatformUnavailableException unavailable) {
+                    refuse(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "PLATFORM_UNAVAILABLE");
+                    return;
+                }
+            }
             // still wrapped: a public path must not be a way to smuggle in X-Auth-* headers
             chain.doFilter(new AuthenticatedRequest(request, Map.of()), response);
             return;
@@ -92,8 +111,50 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         TenantContext context;
         try {
             // organization, status, role and sites come from the platform database, on every request
-            context = contexts.resolve(user, request.getHeader(ORGANIZATION_CHOICE), request.getMethod(),
-                    request.getRequestURI() + (request.getQueryString() == null ? "" : "?" + request.getQueryString()));
+            String host = request.getServerName();
+            String tenant = organizationFromHost(host, tenantDomain);
+            if (!tenantDomain.isBlank() && !isPortalHost(host)) {
+                tenant = contexts.tenantForHost(host);
+                if (tenant == null) {
+                    refuse(response, HttpServletResponse.SC_NOT_FOUND, "NOT_FOUND");
+                    return;
+                }
+            }
+            if (pathWithinApplication(request).equals("/api/platform/access") || pathWithinApplication(request).equals("/api/platform/invitations/accept")) {
+                if (!user.emailVerified()) { refuse(response, 403, "EMAIL_UNVERIFIED"); return; }
+                context = new TenantContext(user.subject(), user.email(), "", "", "IDENTITY", List.of(), false);
+            } else if (CITIZEN.matches(PathContainer.parsePath(pathWithinApplication(request)))) {
+                if (!user.emailVerified()) { refuse(response, 403, "EMAIL_UNVERIFIED"); return; }
+                String requested = request.getHeader(ORGANIZATION_CHOICE);
+                if (tenant != null && requested != null && !requested.isBlank() && !tenant.equalsIgnoreCase(requested)) {
+                    refuse(response, 403, "FORBIDDEN");
+                    return;
+                }
+                if (tenant == null && requested != null && !requested.isBlank()) {
+                    try { tenant = java.util.UUID.fromString(requested).toString(); }
+                    catch (IllegalArgumentException invalid) { refuse(response, 400, "INVALID"); return; }
+                }
+                if (tenant == null || tenant.isBlank()) { refuse(response, 403, "ORGANIZATION_REQUIRED"); return; }
+                context = new TenantContext(user.subject(), user.email(), tenant, "", TenantContext.CITIZEN, List.of(), false);
+                boolean enrollment = "POST".equals(request.getMethod()) && "/api/citizen/enrollment".equals(pathWithinApplication(request));
+                if (!contexts.citizenMembership(context, enrollment)) {
+                    refuse(response, 403, enrollment ? "ORG_NOT_ACTIVE" : "ENROLLMENT_REQUIRED");
+                    return;
+                }
+                if (enrollment) { response.setStatus(204); return; }
+            } else {
+                if ("".equals(tenant)) {
+                    refuse(response, HttpServletResponse.SC_NOT_FOUND, "NOT_FOUND");
+                    return;
+                }
+                String requested = tenant == null ? request.getHeader(ORGANIZATION_CHOICE) : tenant;
+                context = contexts.resolve(user, requested, request.getMethod(),
+                        request.getRequestURI() + (request.getQueryString() == null ? "" : "?" + request.getQueryString()));
+                if (tenant != null && !tenant.equals(context.organizationId())) {
+                    refuse(response, HttpServletResponse.SC_FORBIDDEN, "FORBIDDEN");
+                    return;
+                }
+            }
         } catch (CallerContextResolver.PlatformUnavailableException e) {
             log.warn("caller context unavailable: {}", e.getMessage());
             refuse(response, HttpServletResponse.SC_SERVICE_UNAVAILABLE, "PLATFORM_UNAVAILABLE");
@@ -103,6 +164,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         // signed for this method and path: the downstream service checks both
         Map<String, String> signed = signer.sign(context, request.getMethod(), pathWithinApplication(request));
         chain.doFilter(new AuthenticatedRequest(request, signed), response);
+    }
+
+    @org.springframework.beans.factory.annotation.Value("${tiko.portal.host:localhost}")
+    private String portalHost = "localhost";
+
+    private boolean isPortalHost(String host) {
+        return host.equalsIgnoreCase(portalHost) || host.equalsIgnoreCase("localhost") || host.equals("127.0.0.1");
+    }
+
+    static String organizationFromHost(String host, String configuredDomain) {
+        if (host == null || configuredDomain.isBlank()) return null;
+        String domain = configuredDomain.strip().toLowerCase(java.util.Locale.ROOT);
+        String lower = host.toLowerCase(java.util.Locale.ROOT);
+        if (!lower.endsWith("." + domain)) return null;
+        String slug = lower.substring(0, lower.length() - domain.length() - 1);
+        return ma.ensa.tiko.context.TenantSlug.parse(slug).map(java.util.UUID::toString).orElse("");
     }
 
     private static void refuse(HttpServletResponse response, int status, String code) throws IOException {

@@ -54,6 +54,9 @@ class AppointmentStandingTest {
     @Autowired
     FilterRegistrationBean<TenantContextFilter> tenantContextFilter;
 
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
+    ma.ensa.appointmentservice.domain.BookingQueueClient queues;
+
     MockMvc mvc;
     final ContextSigner signer = new ContextSigner(AppointmentTestDatabase.KEY, Clock.systemUTC(), Duration.ofSeconds(30));
 
@@ -61,8 +64,12 @@ class AppointmentStandingTest {
     void setUp() throws Exception {
         mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(tenantContextFilter.getFilter()).build();
         FakeStanding.reset();
+        org.mockito.Mockito.when(queues.getForStaff(1L, "org-a", "site-a")).thenReturn(
+                new ma.ensa.appointmentservice.domain.BookingQueueClient.BookingQueue(1L, "org-a", "site-a", "Analyse",
+                        List.of(new ma.ensa.appointmentservice.domain.BookingQueueClient.Hours(1, java.time.LocalTime.of(8, 0),
+                                java.time.LocalTime.of(17, 0))), 30, null, List.of()));
         try (Connection c = AppointmentTestDatabase.superuser(URL); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE appointment");
+            s.execute("TRUNCATE appointment CASCADE");
         }
     }
 
@@ -74,8 +81,12 @@ class AppointmentStandingTest {
     }
 
     MvcResult book() throws Exception {
+        return book("2030-01-07T09:00:00Z");
+    }
+
+    MvcResult book(String startsAt) throws Exception {
         return mvc.perform(post("/api/appointments").with(signedAs(AGENT)).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"siteId\":\"site-a\",\"queueId\":1,\"startsAt\":\"2030-01-07T09:00:00Z\",\"reason\":\"Analyse\",\"customerName\":\"Youssef\"}"))
+                .content("{\"siteId\":\"site-a\",\"queueId\":1,\"startsAt\":\"" + startsAt + "\",\"reason\":\"Analyse\",\"customerName\":\"Youssef\"}"))
                 .andReturn();
     }
 
@@ -89,9 +100,12 @@ class AppointmentStandingTest {
 
     @Test
     void anActiveOrLateOrganizationBooks() throws Exception {
-        assertThat(book().getResponse().getStatus()).isEqualTo(201);
+        MvcResult first = book();
+        assertThat(first.getResponse().getStatus()).as(first.getResponse().getContentAsString()).isEqualTo(201);
         FakeStanding.STATUS.put("org-a", "PAST_DUE");
-        assertThat(book().getResponse().getStatus()).isEqualTo(201);
+        // the next slot: one appointment per slot when no counter capacity is configured
+        MvcResult late = book("2030-01-07T09:30:00Z");
+        assertThat(late.getResponse().getStatus()).as(late.getResponse().getContentAsString()).isEqualTo(201);
         assertThat(appointments()).isEqualTo(2);
     }
 
@@ -113,6 +127,10 @@ class AppointmentStandingTest {
         FakeStanding.READ_ONLY_SITES.put("site-a", true);
         assertThat(book().getResponse().getContentAsString()).contains("READ_ONLY");
         FakeStanding.reset();
+        org.mockito.Mockito.when(queues.getForStaff(1L, "org-a", "site-a")).thenReturn(
+                new ma.ensa.appointmentservice.domain.BookingQueueClient.BookingQueue(1L, "org-a", "site-a", "Analyse",
+                        List.of(new ma.ensa.appointmentservice.domain.BookingQueueClient.Hours(1, java.time.LocalTime.of(8, 0),
+                                java.time.LocalTime.of(17, 0))), 30, null, List.of()));
         FakeStanding.STATUS.put("org-a", "DOWN");
         MvcResult down = book();
         assertThat(down.getResponse().getStatus()).isEqualTo(503);
