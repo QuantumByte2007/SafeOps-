@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>ma.ensa</groupId>
+    <artifactId>safeops-backend-agregator</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+
+    <modules>
+        <module>tiko-context</module>
+        <module>api-gateway</module>
+        <module>appointment-service</module>
+        <module>notification-service</module>
+        <module>estimation-service</module>
+        <module>user-service</module>
+        <module>ticket-service</module>
+        <module>config-service</module>
+        <module>eureka-server</module>
+        <module>onboarding-service</module>
+        <module>organization-service</module>
+        <module>queue-service</module>
+    </modules>
+</project>
