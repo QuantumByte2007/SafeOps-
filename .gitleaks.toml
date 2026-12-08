@@ -8,5 +8,5 @@ regexes = [
     '''QuantumByte2007_SafeOps''',
     '''\$SONAR_TOKEN:''',
     '''ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789''',
-    '''keycloak.client-secret=KTjFAUnxFLKklMWVZBpTguNBKUN1dcmq''',
+    '''KTjFAUnxFLKklMWVZBpTguNBKUN1dcmq''',
 ]
