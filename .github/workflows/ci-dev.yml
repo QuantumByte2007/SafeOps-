@@ -13,6 +13,7 @@ on:
   workflow_dispatch: 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -45,19 +46,20 @@ jobs:
     needs: shared-dependency
     name: backend-${{ matrix.service }}
     runs-on: ubuntu-22.04
-    permissions:
-      contents: read
-      packages: write
     strategy:
       fail-fast: false
       matrix:
         service:
           - api-gateway
           - appointment-service
+          - notification-service
+          - estimation-service
+          - user-service
+          - ticket-service
           - config-service
           - eureka-server
           - onboarding-service
-          - platform-service
+          - organization-service
           - queue-service
     steps:
       - uses: actions/checkout@v4
@@ -84,14 +86,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
       - name: set lower case owner
         id: lower
         if: github.event_name == 'push'
         env:
-          OWNER: ${{ github.repository_owner }}
-        run: echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT"
-
+          OWNER: ${{github.repository_owner}}
+        run:  echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT"
       - name: Build and push Docker image
         if: github.event_name == 'push'
         uses: docker/build-push-action@v7
@@ -102,5 +102,3 @@ jobs:
           build-args: |
             service=${{ matrix.service }}
           tags: ghcr.io/${{ steps.lower.outputs.owner }}/safeops:${{ matrix.service }}-latest
-
-  
