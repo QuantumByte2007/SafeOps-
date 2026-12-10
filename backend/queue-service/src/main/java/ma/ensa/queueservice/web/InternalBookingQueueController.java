@@ -1,6 +1,7 @@
 package ma.ensa.queueservice.web;
 
 import ma.ensa.queueservice.domain.PublicQueueService;
+import ma.ensa.queueservice.domain.PublicQueueService.AppointmentTicket;
 import ma.ensa.tiko.context.Module;
 import ma.ensa.tiko.context.TenantContextHolder;
 import org.springframework.http.HttpStatus;
@@ -80,6 +81,16 @@ public class InternalBookingQueueController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
         }
         return java.util.Map.of("ticketId", queues.takeForAppointment(request));
+    }
+
+    public record OutcomesRequest(@NotNull @Size(max = 200) java.util.List<@Valid @NotNull AppointmentTicket> tickets) {}
+
+    /** appointment-service only: which of its checked-in appointments' tickets are over, and how. */
+    @Module(Module.NONE)
+    @PostMapping("/internal/appointment-outcomes")
+    public java.util.List<PublicQueueService.AppointmentOutcome> outcomes(@Valid @RequestBody OutcomesRequest request) {
+        requireAppointmentService();
+        return queues.appointmentOutcomes(request.tickets());
     }
 
     private static void requireAppointmentService() {

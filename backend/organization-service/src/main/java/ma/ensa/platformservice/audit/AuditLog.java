@@ -35,8 +35,8 @@ import java.util.regex.Pattern;
 @Transactional(readOnly = true)
 public class AuditLog {
 
-    /** Monday to Sunday of Casablanca: the dates of the filter are local days. */
-    static final ZoneId ZONE = ZoneId.of("Africa/Casablanca");
+    /** Monday to Sunday (UTC+0): the dates of the filter are local days. */
+    static final ZoneId ZONE = ma.ensa.tiko.context.TikoTime.ZONE;
     static final int LIMIT = 500;
     static final Pattern CODE = Pattern.compile("[A-Z_]{1,48}");
 

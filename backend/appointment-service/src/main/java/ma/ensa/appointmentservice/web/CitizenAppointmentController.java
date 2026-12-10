@@ -34,7 +34,7 @@ public class CitizenAppointmentController {
     @PostMapping("/queues/{code}")
     @ResponseStatus(HttpStatus.CREATED)
     public PublicBookingController.PublicAppointment book(@PathVariable String code,
-                                                          @Valid @RequestBody PublicBookingController.BookingRequest request) {
+                                                          @Valid @RequestBody PublicBookingController.CitizenBookingRequest request) {
         return bookings.bookForCitizen(code, request);
     }
 

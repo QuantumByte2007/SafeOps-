@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * Step 2B.4: the daily job, the payment, the notifications, with a fixed Clock moved day by day
- * (Africa/Casablanca). Due date D = 2026-12-01 unless said otherwise.
+ * (UTC+0). Due date D = 2026-12-01 unless said otherwise.
  */
 class BillingLifecycleTest extends PlatformIntegrationTest {
 
@@ -218,12 +218,13 @@ class BillingLifecycleTest extends PlatformIntegrationTest {
     }
 
     @Test
-    void theMidnightOfCasablancaIsTheDayNotUtc() throws Exception {
-        // 2026-11-30 23:30 UTC is already December 1 in Casablanca (UTC+1) or still November 30 (UTC+0):
-        // the job uses the Casablanca date of the injected Clock, whatever the machine's zone
-        PlatformTestConfiguration.CLOCK.set(java.time.Instant.parse("2026-12-01T00:30:00Z"));
+    void theDayIsTheUtcDateOfTheInjectedClockWhateverTheMachinesZone() throws Exception {
+        // Tiko's zone is a fixed UTC+0: 23:30 UTC on November 30 is still November 30, 00:30 is December 1
+        PlatformTestConfiguration.CLOCK.set(java.time.Instant.parse("2026-11-30T23:30:00Z"));
         BillingCalendar calendar = new BillingCalendar(PlatformTestConfiguration.CLOCK,
                 new ma.ensa.platformservice.config.PlatformProperties(null, "", null, null, null));
-        assertThat(calendar.today()).isEqualTo(LocalDate.ofInstant(java.time.Instant.parse("2026-12-01T00:30:00Z"), java.time.ZoneId.of("Africa/Casablanca")));
+        assertThat(calendar.today()).isEqualTo(LocalDate.parse("2026-11-30"));
+        PlatformTestConfiguration.CLOCK.set(java.time.Instant.parse("2026-12-01T00:30:00Z"));
+        assertThat(calendar.today()).isEqualTo(LocalDate.parse("2026-12-01"));
     }
 }

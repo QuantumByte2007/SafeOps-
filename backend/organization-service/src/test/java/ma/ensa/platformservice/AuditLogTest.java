@@ -102,7 +102,7 @@ class AuditLogTest extends PlatformIntegrationTest {
         String tag = UUID.randomUUID().toString().substring(0, 8);
         entry(a, "2026-11-10 10:00:00+00", "alice-" + tag + "@a.test", "SITE_CREATED", "Centre");
         entry(a, "2026-11-15 10:00:00+00", "alice-" + tag + "@a.test", "STAFF_INVITED", "Karim (AGENT)");
-        entry(a, "2026-11-15 23:30:00+00", "bob-" + tag + "@a.test", "SITE_UPDATED", "Centre"); // the 16th in Casablanca (UTC+1)
+        entry(a, "2026-11-16 00:30:00+00", "bob-" + tag + "@a.test", "SITE_UPDATED", "Centre"); // just after midnight: the 16th (UTC+0)
         entry(b, "2026-11-15 10:00:00+00", "alice-" + tag + "@b.test", "SITE_CREATED", "Nord");
         TenantContext support = provider("SUPPORT");
         String org = a.id.toString();

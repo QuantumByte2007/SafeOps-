@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class TicketTest {
@@ -109,20 +111,14 @@ class TicketTest {
     }
 
     @Test
-    void departureRequiresCompletedServiceAndKeepsTheFirstConfirmationTime() {
+    void theServiceEndsWithTheAgentOnlyNoDepartureStepIsLeftToTheCustomer() {
         Ticket ticket = ticket();
         ticket.call();
-        assertThrows(TicketTransitionException.class, ticket::confirmDeparture);
-
         ticket.startService("agent-a");
         ticket.serve();
-        ticket.confirmDeparture();
-        var departedAt = ticket.getDepartedAt();
-        assertNotNull(departedAt);
-
-        ticket.confirmDeparture();
-        assertEquals(departedAt, ticket.getDepartedAt());
         assertEquals(TicketStatus.SERVED, ticket.getStatus());
+        assertNull(ticket.getDepartedAt());
+        assertTrue(java.util.Arrays.stream(Ticket.class.getMethods()).noneMatch(m -> m.getName().toLowerCase().contains("depart") && !m.getName().startsWith("get")));
     }
 
     private Ticket ticket() {

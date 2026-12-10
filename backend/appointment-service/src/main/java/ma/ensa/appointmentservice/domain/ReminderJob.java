@@ -30,7 +30,7 @@ public class ReminderJob {
     private static final Logger log = LoggerFactory.getLogger(ReminderJob.class);
     static final TenantContext JOB = new TenantContext("appointment-service", "", "", "", "REMINDER_JOB", List.of(), false);
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("EEEE d MMMM 'à' HH:mm", Locale.FRENCH)
-            .withZone(ZoneId.of("Africa/Casablanca"));
+            .withZone(ma.ensa.tiko.context.TikoTime.ZONE);
 
     private final AppointmentRepository appointments;
     private final TenantDatabase tenants;
@@ -47,7 +47,7 @@ public class ReminderJob {
         this.emails = emails;
     }
 
-    @Scheduled(cron = "${appointment.reminders.cron:0 0 * * * *}", zone = "Africa/Casablanca")
+    @Scheduled(cron = "${appointment.reminders.cron:0 0 * * * *}", zone = ma.ensa.tiko.context.TikoTime.CRON_ZONE)
     public void hourly() {
         log.info("appointment reminders: {} sent", run(Instant.now()));
     }

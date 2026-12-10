@@ -11,8 +11,8 @@ import java.time.ZoneId;
 @EnableConfigurationProperties(PlatformProperties.class)
 public class PlatformConfiguration {
 
-    /** Tiko's single "today": the date in Africa/Casablanca. Tests replace this bean. */
-    public static final ZoneId ZONE = ZoneId.of("Africa/Casablanca");
+    /** Tiko's single "today": the date in UTC+0. Tests replace this bean. */
+    public static final ZoneId ZONE = ma.ensa.tiko.context.TikoTime.ZONE;
 
     @Bean
     Clock clock() {

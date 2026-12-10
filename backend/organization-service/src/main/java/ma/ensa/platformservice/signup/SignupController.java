@@ -64,9 +64,9 @@ public class SignupController {
 
     @Module(Module.NONE)
     @PostMapping("/signup/verify")
-    public Map<String, Boolean> verify(@Valid @RequestBody VerifyRequest request) {
-        signups.verify(request.token());
-        return Map.of("verified", true);
+    public Map<String, Object> verify(@Valid @RequestBody VerifyRequest request) {
+        SignupService.Resumed resumed = signups.verify(request.token());
+        return Map.of("verified", true, "signupId", resumed.signupId(), "signupToken", resumed.signupToken());
     }
 
     @Module(Module.NONE)
@@ -80,6 +80,13 @@ public class SignupController {
     @PostMapping("/signup/{signupId}/checkout")
     public Map<String, String> checkout(@PathVariable UUID signupId, @RequestHeader(SIGNUP_TOKEN) String token) {
         return Map.of("redirectUrl", signups.startCheckout(signupId, token).redirectUrl());
+    }
+
+    /** Back from the payment page: the platform asks the provider itself, then answers the organization's status. */
+    @Module(Module.NONE)
+    @PostMapping("/signup/{signupId}/checkout/confirm")
+    public Map<String, String> confirmCheckout(@PathVariable UUID signupId, @RequestHeader(SIGNUP_TOKEN) String token) {
+        return Map.of("status", signups.confirmCheckout(signupId, token));
     }
 
     /** SIMULATED e-mail only (404 otherwise). */

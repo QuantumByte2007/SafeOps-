@@ -25,9 +25,18 @@ public class OrganizationResources {
                                @NotBlank @Pattern(regexp = "[A-Z0-9]{1,4}") String prefix,
                                @NotNull @Min(1) @Max(240) Integer durationMinutes, boolean appointmentEnabled,
                                boolean walkInEnabled, boolean active,
-                               @Pattern(regexp = "[A-Za-z0-9_-]{1,32}") String queueCode) {}
+                               @Pattern(regexp = "[A-Za-z0-9_-]{1,32}") String queueCode,
+                               // booking rules (left out: kept as they are; a new service gets the defaults)
+                               @Min(5) @Max(240) Integer slotMinutes, @Min(1) @Max(100) Integer placesPerSlot,
+                               @Min(0) @Max(365) Integer bookingFromDays, @Min(0) @Max(365) Integer bookingMaxDays) {
+        public ServiceInput(String code, String name, String description, String prefix, Integer durationMinutes,
+                            boolean appointmentEnabled, boolean walkInEnabled, boolean active, String queueCode) {
+            this(code, name, description, prefix, durationMinutes, appointmentEnabled, walkInEnabled, active, queueCode, null, null, null, null);
+        }
+    }
     public record ServiceView(UUID id, String code, String name, String description, String prefix,
-                              int durationMinutes, boolean appointmentEnabled, boolean walkInEnabled, boolean active, String queueCode, java.time.LocalTime opensAt, java.time.LocalTime closesAt) {}
+                              int durationMinutes, boolean appointmentEnabled, boolean walkInEnabled, boolean active, String queueCode, java.time.LocalTime opensAt, java.time.LocalTime closesAt,
+                              Integer slotMinutes, Integer placesPerSlot, int bookingFromDays, int bookingMaxDays) {}
     public record CounterInput(@NotBlank @Pattern(regexp = "[A-Z0-9_-]{1,32}") String code,
                                @NotBlank @Size(max = 120) String name, boolean active, boolean maintenance,
                                @NotNull @Size(max = 200) List<@NotNull UUID> serviceIds) {}
@@ -69,7 +78,8 @@ public class OrganizationResources {
 
     private List<ServiceView> services(UUID org) {
         return jdbc.sql("""
-                SELECT id, code, name, description, prefix, duration_minutes, appointment_enabled, walk_in_enabled, active, queue_code, opens_at, closes_at
+                SELECT id, code, name, description, prefix, duration_minutes, appointment_enabled, walk_in_enabled, active, queue_code, opens_at, closes_at,
+                       slot_minutes, places_per_slot, booking_from_days, booking_max_days
                 FROM organization_service_definition WHERE organization_id = ? ORDER BY name, id
                 """).param(org).query(ServiceView.class).list();
     }
@@ -79,6 +89,9 @@ public class OrganizationResources {
         lockOrganization(org);
         if (input.active() && !input.appointmentEnabled() && !input.walkInEnabled()) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID");
+        }
+        if (input.bookingFromDays() != null && input.bookingMaxDays() != null && input.bookingFromDays() > input.bookingMaxDays()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_BOOKING_WINDOW");
         }
         // A metadata edit of an existing service preserves its public booking link.
         String queueCode = input.queueCode() != null || id == null ? input.queueCode() : findService(org, id).queueCode();
@@ -91,19 +104,25 @@ public class OrganizationResources {
             id = UUID.randomUUID();
             int inserted = jdbc.sql("""
                     INSERT INTO organization_service_definition
-                        (organization_id, id, code, name, description, prefix, duration_minutes, appointment_enabled, walk_in_enabled, active, queue_id, queue_code)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (organization_id, code) DO NOTHING
+                        (organization_id, id, code, name, description, prefix, duration_minutes, appointment_enabled, walk_in_enabled, active, queue_id, queue_code,
+                         slot_minutes, places_per_slot, booking_from_days, booking_max_days)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, 0), COALESCE(?, 30)) ON CONFLICT (organization_id, code) DO NOTHING
                     """).params(org, id, input.code(), input.name().strip(), input.description().strip(), input.prefix(),
-                            input.durationMinutes(), input.appointmentEnabled(), input.walkInEnabled(), input.active(), queueId, queueCode).update();
+                            input.durationMinutes(), input.appointmentEnabled(), input.walkInEnabled(), input.active(), queueId, queueCode,
+                            input.slotMinutes(), input.placesPerSlot(), input.bookingFromDays(), input.bookingMaxDays()).update();
             if (inserted == 0) throw conflict();
         } else {
             requireOwn("organization_service_definition", org, id);
             uniqueCode("organization_service_definition", org, id, input.code());
             jdbc.sql("""
                     UPDATE organization_service_definition SET code=?, name=?, description=?, prefix=?, duration_minutes=?,
-                        appointment_enabled=?, walk_in_enabled=?, active=?, queue_id=?, queue_code=? WHERE organization_id=? AND id=?
+                        appointment_enabled=?, walk_in_enabled=?, active=?, queue_id=?, queue_code=?,
+                        slot_minutes=COALESCE(?, slot_minutes), places_per_slot=COALESCE(?, places_per_slot),
+                        booking_from_days=COALESCE(?, booking_from_days), booking_max_days=COALESCE(?, booking_max_days)
+                    WHERE organization_id=? AND id=?
                     """).params(input.code(), input.name().strip(), input.description().strip(), input.prefix(),
-                            input.durationMinutes(), input.appointmentEnabled(), input.walkInEnabled(), input.active(), queueId, queueCode, org, id).update();
+                            input.durationMinutes(), input.appointmentEnabled(), input.walkInEnabled(), input.active(), queueId, queueCode,
+                            input.slotMinutes(), input.placesPerSlot(), input.bookingFromDays(), input.bookingMaxDays(), org, id).update();
         }
         return findService(org, id);
     }

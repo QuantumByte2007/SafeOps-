@@ -62,11 +62,12 @@ public class AppointmentService {
         }
         var queue = queues.getForStaff(request.queueId(), caller.organizationId(), request.siteId());
         var nowInstant = java.time.Instant.now();
-        var day = request.startsAt().atZone(java.time.ZoneId.of("Africa/Casablanca")).toLocalDate();
+        var day = request.startsAt().atZone(ma.ensa.tiko.context.TikoTime.ZONE).toLocalDate();
         if (!PublicBookingService.scheduled(queue, day, nowInstant).contains(request.startsAt())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "SLOT_UNAVAILABLE");
         }
         capacity.reserve(queue, request.startsAt());
+        capacity.requireOnlyOneThatDay(queue, request.startsAt(), null, request.customerEmail(), null);
         Appointment booked = new Appointment(caller.organizationId(), request.siteId(), request.queueId(),
                 request.startsAt(), request.reason().trim(), name);
         booked.setExpectedDurationMinutes(queue.duration());

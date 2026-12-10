@@ -98,9 +98,16 @@ public class SignupTest extends PlatformIntegrationTest {
         UUID organizationId = UUID.fromString(json(result, "$.organizationId"));
         String token = verificationToken(organizationId);
 
-        mvc.perform(post("/api/platform/signup/verify").contentType(MediaType.APPLICATION_JSON).content("{\"token\":\"" + token + "\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.verified").value(true));
+        String verified = mvc.perform(post("/api/platform/signup/verify").contentType(MediaType.APPLICATION_JSON).content("{\"token\":\"" + token + "\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.verified").value(true)).andReturn().getResponse().getContentAsString();
         assertThat(count("SELECT count(*) FROM membership WHERE organization_id = ? AND email_verified", organizationId)).isEqualTo(1);
+        // the link continues the signup in a browser that never saw it: the session it gets follows this organization
+        String resumedId = com.jayway.jsonpath.JsonPath.read(verified, "$.signupId");
+        String resumedToken = com.jayway.jsonpath.JsonPath.read(verified, "$.signupToken");
+        mvc.perform(get("/api/platform/signup/" + resumedId).header("X-Signup-Token", resumedToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.emailVerified").value(true))
+                .andExpect(jsonPath("$.organizationId").value(organizationId.toString()));
+        mvc.perform(get("/api/platform/signup/" + resumedId).header("X-Signup-Token", "not-the-token")).andExpect(status().isNotFound());
         assertThat(identity.verified).contains(identity.subjectsByEmail.get("verify.me@example.com"));
 
         mvc.perform(post("/api/platform/signup/verify").contentType(MediaType.APPLICATION_JSON).content("{\"token\":\"" + token + "\"}"))
@@ -117,7 +124,7 @@ public class SignupTest extends PlatformIntegrationTest {
         mvc.perform(get("/api/platform/signup/" + id).header("X-Signup-Token", "wrong")).andExpect(status().isNotFound());
         mvc.perform(get("/api/platform/signup/" + UUID.randomUUID()).header("X-Signup-Token", json(result, "$.signupToken")))
                 .andExpect(status().isNotFound());
-        // frozen clock: 2026-11-21 in Casablanca -> 10 days out of 30, then a full month on Dec 1
+        // frozen clock: 2026-11-21 (UTC+0) -> 10 days out of 30, then a full month on Dec 1
         mvc.perform(get("/api/platform/signup/" + id).header("X-Signup-Token", json(result, "$.signupToken")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("PENDING_PAYMENT"))

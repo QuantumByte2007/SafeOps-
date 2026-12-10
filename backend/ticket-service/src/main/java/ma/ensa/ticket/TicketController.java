@@ -57,12 +57,6 @@ class TicketController {
     }
 
     @Module(Module.NONE)
-    @PostMapping("/api/public/tickets/{id}/departure")
-    ResponseEntity<?> departure(@PathVariable UUID id) {
-        return queue.call(HttpMethod.POST, "/internal/tickets/" + id + "/departure", null);
-    }
-
-    @Module(Module.NONE)
     @PostMapping("/internal/appointment-arrivals")
     ResponseEntity<?> arrive(@Valid @RequestBody Arrival request) {
         if (!"appointment-service".equals(TenantContextHolder.require().subject())) {
