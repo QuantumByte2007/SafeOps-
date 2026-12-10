@@ -1,0 +1,89 @@
+# Story CYBER-632 - owner: Hiba
+# Values for grafana-community/loki 22.0.0 (Loki 3.7)
+# Monolithic mode (one StatefulSet), chunks and index in S3, S3 access through IRSA (no keys).
+# To scale: deploymentMode SimpleScalable, singleBinary.replicas 0, read/write/backend replicas 3.
+
+deploymentMode: Monolithic
+
+loki:
+  # One tenant: the cluster. Multi-tenancy is handled in the apps, not in Loki.
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  schemaConfig:
+    configs:
+      - from: "2026-01-01"
+        store: tsdb
+        object_store: s3
+        schema: v13
+        index:
+          prefix: loki_index_
+          period: 24h
+  storage:
+    type: s3
+    bucketNames:
+      # REPLACE_ME: bucket created by infra/terraform (lower case, e.g. tiko-<env>-loki-chunks).
+      chunks: REPLACE_ME-loki-chunks
+      ruler: REPLACE_ME-loki-ruler
+      admin: REPLACE_ME-loki-admin
+    s3:
+      # REPLACE_ME: AWS region of the buckets, e.g. eu-west-3.
+      region: REPLACE_ME-aws-region
+      # No accessKeyId / secretAccessKey: credentials come from the IRSA role below.
+  limits_config:
+    retention_period: 744h
+    max_query_lookback: 744h
+    ingestion_rate_mb: 8
+    ingestion_burst_size_mb: 16
+  compactor:
+    retention_enabled: true
+    delete_request_store: s3
+  # Spring Boot JSON logs can carry trace_id: keep it as structured metadata, not as a label.
+  # (Alloy sets it; see values/alloy.yaml.)
+
+serviceAccount:
+  create: true
+  annotations:
+    # REPLACE_ME: IAM role created by infra/terraform (S3 read/write on the Loki buckets only).
+    eks.amazonaws.com/role-arn: arn:aws:iam::REPLACE_ME_ACCOUNT_ID:role/REPLACE_ME-loki
+
+singleBinary:
+  replicas: 1
+  persistence:
+    enabled: true
+    # REPLACE_ME if the EBS CSI StorageClass has another name.
+    storageClass: gp3
+    size: 10Gi
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+# Monolithic: the scalable targets are off.
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+
+# Alloy and Grafana talk to the "loki" Service directly.
+gateway:
+  enabled: false
+
+# Memcached caches are sized for large installs (several GB); not needed at this scale.
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+
+monitoring:
+  serviceMonitor:
+    enabled: true

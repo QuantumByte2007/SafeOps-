@@ -1,0 +1,49 @@
+# Story CYBER-632 - owner: Hiba
+# Argo CD Application: Helm chart alloy 1.16.1, values from this repository.
+# Sync waves order Applications only when they are managed by a parent app-of-apps (infra/gitops/platform).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alloy
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  # REPLACE_ME: switch to a dedicated "observability" AppProject once infra/gitops/platform defines it.
+  project: default
+  sources:
+    - repoURL: https://grafana.github.io/helm-charts
+      chart: alloy
+      targetRevision: 1.16.1
+      helm:
+        releaseName: alloy
+        valueFiles:
+          - $values/infra/gitops/observability/values/alloy.yaml
+    - repoURL: https://github.com/QuantumByte2007/SafeOps-.git
+      # HEAD = the default branch of the repository.
+      targetRevision: HEAD
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: observability
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    managedNamespaceMetadata:
+      labels:
+        # node-exporter (hostNetwork, hostPID) and Alloy (hostPath /var/log/pods) need host access.
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/warn: baseline
+        pod-security.kubernetes.io/audit: baseline
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
