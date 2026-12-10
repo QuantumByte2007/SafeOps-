@@ -1,8 +1,16 @@
+# NGINX Ingress on a local cluster. Hosts follow tiko-config:
+#   tiko.local       portal                      -> frontend
+#   *.tiko.local     one address per organization -> frontend (the gateway reads the host name)
+#   auth.tiko.local  Keycloak                     -> keycloak (the exact host wins over the wildcard)
+# Everything under /api, including the public Stripe webhook /api/platform/webhooks/stripe, goes
+# through the frontend's nginx to the gateway. In AWS: an ALB with an ACM certificate for the
+# domain and *.domain, and a Route 53 wildcard record.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: tiko
   annotations:
+    # live updates (server-sent events) are renewed every 25 s: stay above it
     nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
 spec:
   ingressClassName: nginx
@@ -16,8 +24,29 @@ spec:
               service:
                 name: frontend
                 port:
-                  number: 8080
-    - host: keycloak.tiko.local
+                  name: http
+    - host: "*.tiko.local"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend
+                port:
+                  name: http
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  annotations:
+    # Keycloak's sign-in responses carry large cookies
+    nginx.ingress.kubernetes.io/proxy-buffer-size: "128k"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: auth.tiko.local
       http:
         paths:
           - path: /
@@ -26,4 +55,4 @@ spec:
               service:
                 name: keycloak
                 port:
-                  number: 8080
+                  name: http

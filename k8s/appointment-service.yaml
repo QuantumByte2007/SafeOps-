@@ -1,7 +1,10 @@
+# Appointments and bookings. Database appointments, publishes changes to RabbitMQ.
 apiVersion: v1
 kind: Service
 metadata:
   name: appointment-service
+  labels:
+    app.kubernetes.io/name: appointment-service
 spec:
   selector:
     app: appointment-service
@@ -9,6 +12,10 @@ spec:
     - name: http
       port: 8082
       targetPort: http
+    # Actuator (health, /actuator/prometheus): scraped by the ServiceMonitors of infra/gitops/observability
+    - name: management
+      port: 9090
+      targetPort: management
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -23,8 +30,10 @@ spec:
     metadata:
       labels:
         app: appointment-service
+        app.kubernetes.io/name: appointment-service
         role: business-service
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -38,22 +47,41 @@ spec:
           ports:
             - name: http
               containerPort: 8082
-          envFrom:
-            - configMapRef:
-                name: tiko-config
+            - name: management
+              containerPort: 9090
           env:
+            - name: TICKET_SERVICE_URL
+              value: http://ticket-service:8089
+            - name: TIKO_NOTIFICATIONS_RABBIT_ENABLED
+              value: "true"
+            - name: SPRING_RABBITMQ_HOST
+              value: rabbitmq
+            - name: SPRING_RABBITMQ_USERNAME
+              value: tiko
+            - name: SPRING_RABBITMQ_PASSWORD
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: RABBITMQ_PASSWORD}}
+            - name: SPRING_RABBITMQ_PUBLISHER_CONFIRM_TYPE
+              value: correlated
+            - name: SPRING_RABBITMQ_PUBLISHER_RETURNS
+              value: "true"
+            - name: APPOINTMENTS_DB_NAME
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: APPOINTMENTS_DB_NAME}}
             - name: SPRING_DATASOURCE_URL
-              value: jdbc:postgresql://postgres:5432/appointments
+              value: jdbc:postgresql://postgres:5432/$(APPOINTMENTS_DB_NAME)
             - name: SPRING_DATASOURCE_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: tiko-secrets
-                  key: APPOINTMENTS_DB_USER
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: APPOINTMENTS_DB_USER}}
             - name: SPRING_DATASOURCE_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: tiko-secrets
-                  key: APPOINTMENTS_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: APPOINTMENTS_DB_PASSWORD}}
+            - name: TIKO_CONTEXT_KEY
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: TIKO_CONTEXT_KEY}}
+            - name: PLATFORM_SERVICE_URL
+              value: http://organization-service:8085
+            - name: QUEUE_SERVICE_URL
+              value: http://queue-service:8081
+            - name: OTEL_SDK_DISABLED
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: OTEL_SDK_DISABLED}}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: OTEL_EXPORTER_OTLP_ENDPOINT}}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -68,24 +96,23 @@ spec:
               memory: 256Mi
             limits:
               cpu: 750m
-              memory: 768Mi
+              memory: 512Mi
           startupProbe:
             httpGet:
-              path: /actuator/health
-              port: http
+              path: /actuator/health/liveness
+              port: management
             periodSeconds: 5
-            failureThreshold: 36
+            failureThreshold: 60
           readinessProbe:
             httpGet:
-              path: /actuator/health
-              port: http
+              path: /actuator/health/readiness
+              port: management
             periodSeconds: 5
             timeoutSeconds: 3
           livenessProbe:
             httpGet:
-              path: /actuator/health
-              port: http
-            initialDelaySeconds: 45
+              path: /actuator/health/liveness
+              port: management
             periodSeconds: 15
             timeoutSeconds: 3
       volumes:

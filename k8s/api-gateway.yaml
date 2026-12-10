@@ -1,7 +1,11 @@
+# Single entry for /api (through the frontend's nginx): checks the Keycloak token, finds the
+# organization from the host name, signs the caller context (TIKO_CONTEXT_KEY) for the services.
 apiVersion: v1
 kind: Service
 metadata:
   name: api-gateway
+  labels:
+    app.kubernetes.io/name: api-gateway
 spec:
   selector:
     app: api-gateway
@@ -9,6 +13,10 @@ spec:
     - name: http
       port: 8888
       targetPort: http
+    # Actuator (health, /actuator/prometheus): scraped by the ServiceMonitors of infra/gitops/observability
+    - name: management
+      port: 9090
+      targetPort: management
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -23,8 +31,10 @@ spec:
     metadata:
       labels:
         app: api-gateway
+        app.kubernetes.io/name: api-gateway
         role: gateway
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -38,20 +48,41 @@ spec:
           ports:
             - name: http
               containerPort: 8888
-          envFrom:
-            - configMapRef:
-                name: tiko-config
+            - name: management
+              containerPort: 9090
           env:
-            - name: PROVIDER_CLIENT_ID
-              valueFrom:
-                secretKeyRef:
-                  name: tiko-secrets
-                  key: PROVIDER_CLIENT_ID
+            - name: TIKO_TENANT_DOMAIN
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_TENANT_DOMAIN}}
+            - name: TIKO_PORTAL_HOST
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_PORTAL_HOST}}
+            - name: TICKET_SERVICE_URL
+              value: http://ticket-service:8089
+            - name: NOTIFICATION_SERVICE_URL
+              value: http://notification-service:8090
+            - name: ONBOARDING_SERVICE_URL
+              value: http://onboarding-service:8091
+            - name: USER_SERVICE_URL
+              value: http://user-service:8087
+            - name: QUEUE_SERVICE_URL
+              value: http://queue-service:8081
+            - name: APPOINTMENT_SERVICE_URL
+              value: http://appointment-service:8082
+            - name: PLATFORM_SERVICE_URL
+              value: http://organization-service:8085
+            - name: PROVIDER_URL
+              value: http://keycloak:8080
+            - name: PROVIDER_JWT_ISSUER
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: PROVIDER_JWT_ISSUER}}
+            - name: PROVIDER_SELF_TEST
+              value: "true"
             - name: PROVIDER_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: tiko-secrets
-                  key: PROVIDER_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: PROVIDER_CLIENT_SECRET}}
+            - name: TIKO_CONTEXT_KEY
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: TIKO_CONTEXT_KEY}}
+            - name: OTEL_SDK_DISABLED
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: OTEL_SDK_DISABLED}}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: OTEL_EXPORTER_OTLP_ENDPOINT}}
           volumeMounts:
             - name: tmp
               mountPath: /tmp
@@ -62,28 +93,27 @@ spec:
               drop: ["ALL"]
           resources:
             requests:
-              cpu: 150m
-              memory: 384Mi
+              cpu: 100m
+              memory: 256Mi
             limits:
               cpu: 750m
               memory: 768Mi
           startupProbe:
             httpGet:
-              path: /actuator/health
-              port: http
+              path: /actuator/health/liveness
+              port: management
             periodSeconds: 5
-            failureThreshold: 36
+            failureThreshold: 60
           readinessProbe:
             httpGet:
-              path: /actuator/health
-              port: http
+              path: /actuator/health/readiness
+              port: management
             periodSeconds: 5
             timeoutSeconds: 3
           livenessProbe:
             httpGet:
-              path: /actuator/health
-              port: http
-            initialDelaySeconds: 45
+              path: /actuator/health/liveness
+              port: management
             periodSeconds: 15
             timeoutSeconds: 3
       volumes:
