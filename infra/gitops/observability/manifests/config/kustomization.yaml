@@ -1,0 +1,28 @@
+# Story CYBER-632 - owner: Hiba
+# ServiceMonitors, alert rules and Grafana dashboards, applied by the "observability-config"
+# Argo CD Application (wave 1, after kube-prometheus-stack installed the CRDs).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: observability
+resources:
+  - prometheusrule-tiko.yaml
+  - servicemonitors/api-gateway.yaml
+  - servicemonitors/appointment-service.yaml
+  - servicemonitors/estimation-service.yaml
+  - servicemonitors/notification-service.yaml
+  - servicemonitors/onboarding-service.yaml
+  - servicemonitors/organization-service.yaml
+  - servicemonitors/queue-service.yaml
+  - servicemonitors/rabbitmq.yaml
+  - servicemonitors/ticket-service.yaml
+  - servicemonitors/user-service.yaml
+  - dashboards/api-gateway.yaml
+  - dashboards/appointment-service.yaml
+  - dashboards/cluster.yaml
+  - dashboards/estimation-service.yaml
+  - dashboards/notification-service.yaml
+  - dashboards/onboarding-service.yaml
+  - dashboards/organization-service.yaml
+  - dashboards/queue-service.yaml
+  - dashboards/ticket-service.yaml
+  - dashboards/user-service.yaml

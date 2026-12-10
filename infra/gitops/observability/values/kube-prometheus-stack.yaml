@@ -1,0 +1,188 @@
+# Story CYBER-632 - owner: Hiba
+# Values for prometheus-community/kube-prometheus-stack 94.7.1
+# Prometheus, Alertmanager, Grafana, node-exporter, kube-state-metrics.
+# No Ingress: access with kubectl port-forward (see ../README.md).
+
+# Short, stable names: other values (Alloy, Tempo, Grafana datasources) point at these Services.
+fullnameOverride: kps
+
+crds:
+  enabled: true
+
+defaultRules:
+  create: true
+  rules:
+    # EKS manages the control plane: these components are not scrapable.
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+
+kubeEtcd:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+# kube-proxy on EKS binds its metrics to 127.0.0.1.
+kubeProxy:
+  enabled: false
+
+# ------------------------------------------------------------------ Prometheus
+prometheus:
+  ingress:
+    enabled: false
+  prometheusSpec:
+    replicas: 1
+    retention: 15d
+    retentionSize: 40GB
+    # Alloy forwards the services' OTLP metrics here (/api/v1/otlp/v1/metrics).
+    enableOTLPReceiver: true
+    # Tempo's metrics-generator writes service-graph metrics here.
+    enableRemoteWriteReceiver: true
+    # Pick up every ServiceMonitor / PodMonitor / PrometheusRule / Probe, not only this release's.
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    probeSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        cpu: 200m
+        memory: 1Gi
+      limits:
+        memory: 3Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          # REPLACE_ME if the EBS CSI StorageClass has another name (infra/gitops/platform).
+          storageClassName: gp3
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 50Gi
+
+# ------------------------------------------------------------------ Alertmanager
+alertmanager:
+  ingress:
+    enabled: false
+  alertmanagerSpec:
+    replicas: 1
+    retention: 120h
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+  # No receiver with credentials yet: every alert goes to "null".
+  # Add real receivers (Slack, e-mail, Wazuh webhook) through AlertmanagerConfig objects whose
+  # secrets come from External Secrets, never here.
+  config:
+    route:
+      group_by: ["alertname", "namespace", "job"]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      receiver: "null"
+      routes:
+        - receiver: "null"
+          matchers:
+            - alertname = "Watchdog"
+    receivers:
+      - name: "null"
+
+# ------------------------------------------------------------------ Grafana
+grafana:
+  fullnameOverride: grafana
+  ingress:
+    enabled: false
+  # Admin user and password come from the Secret "grafana-admin", created by External Secrets
+  # (manifests/secrets/externalsecret-grafana-admin.yaml). Nothing is generated or stored here.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  # Dashboards and datasources are code: no persistent volume.
+  persistence:
+    enabled: false
+  defaultDashboardsTimezone: browser
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: observability
+      # ConfigMaps annotated grafana_folder=<name> land in that Grafana folder.
+      folderAnnotation: grafana_folder
+      provider:
+        foldersFromFilesStructure: true
+    datasources:
+      enabled: true
+      defaultDatasourceEnabled: true
+      uid: prometheus
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      url: http://loki.observability.svc:3100
+      jsonData:
+        maxLines: 1000
+        # A trace_id field in a log line opens the trace in Tempo.
+        derivedFields:
+          - name: trace_id
+            matcherType: label
+            matcherRegex: trace_id
+            datasourceUid: tempo
+            url: "$${__value.raw}"
+    - name: Tempo
+      uid: tempo
+      type: tempo
+      access: proxy
+      url: http://tempo.observability.svc:3200
+      jsonData:
+        tracesToLogsV2:
+          datasourceUid: loki
+          spanStartTimeShift: "-5m"
+          spanEndTimeShift: "5m"
+          filterByTraceID: true
+          customQuery: true
+          query: '{namespace="$${__span.tags["k8s.namespace.name"]}"} | trace_id="$${__trace.traceId}"'
+        tracesToMetrics:
+          datasourceUid: prometheus
+        serviceMap:
+          datasourceUid: prometheus
+        nodeGraph:
+          enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+# ------------------------------------------------------------------ exporters
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+prometheus-node-exporter:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+prometheusOperator:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
