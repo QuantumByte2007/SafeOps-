@@ -1,0 +1,10 @@
+# Story CYBER-633 - owner: Hiba
+# Wazuh agents on the EKS nodes. Applied by the "wazuh-agent" Argo CD Application.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: wazuh-agent
+resources:
+  - externalsecret-enrollment.yaml
+  - serviceaccount.yaml
+  - configmap-ossec.yaml
+  - daemonset.yaml

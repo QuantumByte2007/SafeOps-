@@ -1,0 +1,86 @@
+# Story CYBER-633 - owner: Hiba
+# ossec.conf of the agents. The official image copies /wazuh-config-mount/etc/ossec.conf to /var/ossec/etc/ and then
+# replaces the CHANGE_* placeholders from its environment (manager address, ports, agent name, group).
+# Host paths are mounted read-only under /host by the DaemonSet. Checks that would only see the container
+# (rootcheck, inventory, SCA) are disabled: Falco covers the container runtime.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wazuh-agent-config
+data:
+  ossec.conf: |
+    <ossec_config>
+      <client>
+        <server>
+          <address>CHANGE_MANAGER_IP</address>
+          <port>CHANGE_MANAGER_PORT</port>
+          <protocol>tcp</protocol>
+        </server>
+        <notify_time>20</notify_time>
+        <time-reconnect>60</time-reconnect>
+        <auto_restart>yes</auto_restart>
+        <crypto_method>aes</crypto_method>
+        <enrollment>
+          <enabled>yes</enabled>
+          <manager_address>CHANGE_ENROLL_IP</manager_address>
+          <port>CHANGE_ENROLL_PORT</port>
+          <agent_name>CHANGE_AGENT_NAME</agent_name>
+          <groups>CHANGE_AGENT_GROUP</groups>
+          <authorization_pass_path>etc/authd.pass</authorization_pass_path>
+        </enrollment>
+      </client>
+
+      <client_buffer>
+        <disabled>no</disabled>
+        <queue_size>5000</queue_size>
+        <events_per_second>500</events_per_second>
+      </client_buffer>
+
+      <rootcheck>
+        <disabled>yes</disabled>
+      </rootcheck>
+      <wodle name="syscollector">
+        <disabled>yes</disabled>
+      </wodle>
+      <sca>
+        <enabled>no</enabled>
+      </sca>
+
+      <!-- File integrity of the node (host paths mounted read-only). -->
+      <syscheck>
+        <disabled>no</disabled>
+        <frequency>43200</frequency>
+        <scan_on_start>yes</scan_on_start>
+        <directories realtime="yes">/host/etc</directories>
+        <directories>/host/usr/bin,/host/usr/sbin</directories>
+        <ignore>/host/etc/mtab</ignore>
+        <ignore>/host/etc/resolv.conf</ignore>
+        <ignore>/host/etc/hosts</ignore>
+        <ignore>/host/etc/adjtime</ignore>
+        <ignore type="sregex">.log$|.swp$</ignore>
+        <nodiff>/host/etc/shadow</nodiff>
+        <nodiff>/host/etc/gshadow</nodiff>
+        <nodiff type="sregex">^/host/etc/pki/tls/private/|^/host/etc/kubernetes/pki/</nodiff>
+        <skip_nfs>yes</skip_nfs>
+        <skip_dev>yes</skip_dev>
+        <skip_proc>yes</skip_proc>
+        <skip_sys>yes</skip_sys>
+        <process_priority>10</process_priority>
+        <max_eps>50</max_eps>
+      </syscheck>
+
+      <!-- Node audit log (auditd on the EKS AMI; assumption to check on the real nodes). -->
+      <localfile>
+        <log_format>audit</log_format>
+        <location>/host/var/log/audit/audit.log</location>
+      </localfile>
+
+      <!-- No remote commands from the manager on the nodes. -->
+      <active-response>
+        <disabled>yes</disabled>
+      </active-response>
+
+      <logging>
+        <log_format>plain</log_format>
+      </logging>
+    </ossec_config>
