@@ -8,12 +8,12 @@ labels:
 resources:
   - namespace.yaml
   - configmap.yaml
-  - secret.yaml
-  - postgres.yaml
+  - ../../../../../k8s/secret.yaml
+  - ../../../../../k8s/postgres.yaml
   - rabbitmq.yaml
-  - mailpit.yaml
-  - keycloak.yaml
-  - keycloak-bootstrap-job.yaml
+  - ../overlays/dev/mailpit.yaml
+  - keycloack/keycloak.yaml
+  - keycloack/keycloak-bootstrap-job.yaml
   - organization-service.yaml
   - queue-service.yaml
   - appointment-service.yaml
@@ -24,15 +24,15 @@ resources:
   - onboarding-service.yaml
   - api-gateway.yaml
   - frontend.yaml
-  - ingress.yaml
+  - ../overlays/dev/ingress.yaml
   - network-policies.yaml
 configMapGenerator:
   - name: postgres-init
     files:
-      - db-init.sh
+      - postgres/scripts/db-init.sh
   - name: keycloak-bootstrap
     files:
-      - keycloak-bootstrap.sh
+      - keycloack/scripts/keycloak-bootstrap.sh
 # Local images (docker build ... -t tiko/<service>:local). For a registry, e.g. ECR:
 #   kustomize edit set image tiko/api-gateway=<account>.dkr.ecr.<region>.amazonaws.com/tiko/api-gateway:<tag>
 images:
