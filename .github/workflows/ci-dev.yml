@@ -18,6 +18,95 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # =====================================================
+  # ÉTAPE 1 : contrôles sur le code source (en parallèle)
+  # =====================================================
+  secrets-scan:
+    name: gitleaks
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
+            detect --source /repo --redact --verbose --exit-code 1 \
+            --log-opts="HEAD"
+
+  fs-scan:
+    name: trivy-fs
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Trivy filesystem scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          skip-dirs: "**/node_modules,**/target"
+
+  sonar-job:
+    if: github.event_name == 'push'
+    name: sast-backend
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - name: Compile all modules & push report to sonar (Quality Gate bloquant)
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          mvn -B -f backend/pom.xml test-compile \
+            org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
+            -Dsonar.organization=quantumbyte2007 \
+            -Dsonar.projectKey=QuantumByte2007_SafeOps \
+            -Dsonar.maven.scanAll=true \
+            -Dsonar.qualitygate.wait=true \
+            -Dsonar.qualitygate.timeout=300 \
+            -Dsonar.exclusions=**/node_modules/**,**/target/**
+
+  sonar-frontend:
+    if: github.event_name == 'push'
+    name: sast-frontend
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: SonarCloud scan (frontend, Quality Gate bloquant)
+        uses: SonarSource/sonarqube-scan-action@v6
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          projectBaseDir: frontend
+          args: >
+            -Dsonar.organization=quantumbyte2007
+            -Dsonar.projectKey=QuantumByte2007_SafeOps_frontend
+            -Dsonar.sources=src
+            -Dsonar.tests=tests
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
+            -Dsonar.exclusions=**/node_modules/**,**/dist/**
+
+  # =====================================================
+  # ÉTAPE 2 : build, scan d'image, SBOM, push
+  # =====================================================
   shared-dependency:
     name: context-dependency
     runs-on: ubuntu-22.04
@@ -41,7 +130,9 @@ jobs:
           retention-days: 1
 
   backend:
-    needs: shared-dependency
+    needs: [shared-dependency, secrets-scan, fs-scan, sonar-job, sonar-frontend]
+    # Tourne si aucune dépendance n'a échoué (les jobs Sonar "skipped" sur les PR sont acceptés)
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     name: backend-${{ matrix.service }}
     runs-on: ubuntu-22.04
     permissions:
@@ -53,9 +144,14 @@ jobs:
         service:
           - api-gateway
           - appointment-service
+          - notification-service
+          - estimation-service
+          - user-service
+          - ticket-service
           - config-service
           - eureka-server
           - onboarding-service
+          - organization-service
           - queue-service
     steps:
       - uses: actions/checkout@v4
@@ -75,6 +171,10 @@ jobs:
       - name: Build service
         run: mvn -B -f backend/${{ matrix.service }}/pom.xml verify -DskipTests
 
+      - name: Set up Docker Buildx
+        if: github.event_name == 'push'
+        uses: docker/setup-buildx-action@v3
+
       - name: Log in to GitHub Container Registry
         if: github.event_name == 'push'
         uses: docker/login-action@v4
@@ -83,14 +183,47 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: set lower case owner
+      - name: set lower case owner and short sha
         id: lower
         if: github.event_name == 'push'
         env:
           OWNER: ${{ github.repository_owner }}
-        run: echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push Docker image
+      - name: Build image (local, for scanning)
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          build-args: |
+            service=${{ matrix.service }}
+          tags: scan-target:${{ matrix.service }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+      - name: Trivy image scan
+        if: github.event_name == 'push'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: scan-target:${{ matrix.service }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Generate SBOM (Syft)
+        if: github.event_name == 'push'
+        uses: anchore/sbom-action@v0
+        with:
+          image: scan-target:${{ matrix.service }}
+          format: cyclonedx-json
+          artifact-name: sbom-${{ matrix.service }}-${{ steps.lower.outputs.sha }}.cdx.json
+
+      - name: Push Docker image
         if: github.event_name == 'push'
         uses: docker/build-push-action@v7
         with:
@@ -99,31 +232,103 @@ jobs:
           push: true
           build-args: |
             service=${{ matrix.service }}
-          tags: ghcr.io/${{ steps.lower.outputs.owner }}/safeops:${{ matrix.service }}-latest
+          tags: ghcr.io/${{ steps.lower.outputs.owner }}/safeops:${{ matrix.service }}-${{ steps.lower.outputs.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.service }}
 
-  sonar-job:
-    if: github.event_name == 'push'
-    name: sast-job
-    needs: shared-dependency
+  frontend:
+    needs: [secrets-scan, fs-scan, sonar-job, sonar-frontend]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
+    name: frontend
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          fetch-depth: 0
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
-      - uses: actions/setup-java@v4
+      - name: Install dependencies
+        run: npm ci
+        working-directory: frontend
+
+      - name: Typecheck
+        run: npm run typecheck
+        working-directory: frontend
+
+      - name: Test
+        run: npm run test
+        working-directory: frontend
+
+      - name: Build
+        run: npm run build
+        working-directory: frontend
+
+      - name: Set up Docker Buildx
+        if: github.event_name == 'push'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push'
+        uses: docker/login-action@v4
         with:
-          distribution: temurin
-          java-version: "25"
-          cache: maven
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compile all modules & push report to sonar
+      - name: set lower case owner and short sha
+        id: lower
+        if: github.event_name == 'push'
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
         run: |
-          mvn -B -f backend/pom.xml test-compile \
-            org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
-            -Dsonar.organization=quantumbyte2007 \
-            -Dsonar.projectKey=QuantumByte2007_SafeOps \
-            -Dsonar.maven.scanAll=true \
-            -Dsonar.exclusions=**/node_modules/**,**/target/**
+          echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT"
+          echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build image (local, for scanning)
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          push: false
+          load: true
+          tags: scan-target:frontend
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,mode=max,scope=frontend
+
+      - name: Trivy image scan
+        if: github.event_name == 'push'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: scan-target:frontend
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Generate SBOM (Syft)
+        if: github.event_name == 'push'
+        uses: anchore/sbom-action@v0
+        with:
+          image: scan-target:frontend
+          format: cyclonedx-json
+          artifact-name: sbom-frontend-${{ steps.lower.outputs.sha }}.cdx.json
+
+      - name: Push Docker image
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v7
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          push: true
+          tags: ghcr.io/${{ steps.lower.outputs.owner }}/safeops:frontend-${{ steps.lower.outputs.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=frontend

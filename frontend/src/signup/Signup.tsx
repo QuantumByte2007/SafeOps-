@@ -3,14 +3,15 @@
  *   type and plan -> admin account (organization PENDING_PAYMENT + first ORG_ADMIN in Keycloak)
  *   -> e-mail check (link with a one-time token) -> payment -> activation -> first sign-in
  *   -> onboarding wizard (first site, first queue, optional colleague).
- * Two parts are SIMULATED on the server, and the screens say so: the e-mail (it lands in an
- * outbox this tab can read) and the payment (no payment provider is connected yet).
+ * The e-mail is real when the platform has an SMTP server (the link arrives in the mailbox), else
+ * SIMULATED (it lands in an outbox this tab can read). The payment is Stripe in TEST mode when its
+ * key is set, else SIMULATED; either way the account activates on the provider's word only.
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation, useSearch } from 'wouter';
 import { ArrowLeft, ArrowRight, Building2, Check, Inbox, Landmark, LoaderCircle, Lock, LogIn, MailCheck, Stethoscope, type LucideIcon } from 'lucide-react';
 import { ORG_TYPES, PLAN_CODES, api, type OrgType, type PlanCode, type SignupDraft } from '../api';
-import { accessToken, login } from '../auth';
+import { accessToken, switchAccount } from '../auth';
 import { serverChanged } from '../http';
 import { VocabularyProvider, formatDay, translate, useT, type TKey } from '../i18n';
 import { PlanCard } from '../landing/Landing';
@@ -56,9 +57,9 @@ function SignupSteps({ step }: { step: string }) {
         {current === 'plan' && <PlanStep draft={d} />}
         {current === 'account' && <AccountStep draft={d} />}
         {current === 'verify' && <VerifyStep draft={d} />}
-        {current === 'payment' && <PaymentStep />}
+        {current === 'payment' && <PaymentStep draft={d} />}
         {current === 'activating' && <ActivatingStep draft={d} />}
-        {current === 'onboarding' && <OnboardingStep />}
+        {current === 'onboarding' && <OnboardingStep draft={d} />}
       </SignupShell>
     </VocabularyProvider>
   );
@@ -179,17 +180,34 @@ function AccountStep({ draft }: { draft: SignupDraft }) {
 
 // ---------------------------------------------------------------- 4. e-mail check
 
-/** SIMULATED e-mail: the platform keeps the message in an outbox; this tab shows it. */
+/**
+ * The link is in the mailbox (real e-mail), or, when the e-mail is SIMULATED, in an outbox this tab
+ * shows. Either way the page moves on to the payment as soon as the address is confirmed, even
+ * when the link was opened in another tab.
+ */
 function VerifyStep({ draft }: { draft: SignupDraft }) {
   const t = useT();
+  const [, navigate] = useLocation();
   const emails = useApi(() => api.signupEmails(), []);
   const link = (body: string) => body.match(/https?:\/\/\S+\/signup\/verify\?token=[A-Za-z0-9_-]+/)?.[0] ?? null;
+  const verified = draft.emailVerified;
+  useEffect(() => {
+    if (verified) { navigate('/signup/payment'); return; }
+    const timer = setInterval(() => serverChanged(), 3000);
+    return () => clearInterval(timer);
+  }, [verified, navigate]);
   return (
     <div className="soft-card signup-center">
       <span className="signup-icon"><MailCheck size={26} /></span>
       <StepHead step="verify" title={t('signup.verify.title')} text={t('signup.verify.text', { email: draft.email })} />
       <p className="muted">{t('signup.verify.why')}</p>
-      <section className="simulated-inbox" aria-label={t('signup.verify.inbox')} data-testid="simulated-inbox">
+      {emails.data === null ? (
+        <section data-testid="mailbox-wait">
+          <p>{t('signup.verify.mailbox')}</p>
+          <p className="muted"><LoaderCircle size={14} className="spin" /> {t('signup.verify.waiting')}</p>
+          <p className="muted small-print">{t('signup.verify.spam')}</p>
+        </section>
+      ) : <section className="simulated-inbox" aria-label={t('signup.verify.inbox')} data-testid="simulated-inbox">
         <div className="label"><Inbox size={14} /> {t('signup.verify.inbox')} <Pill tone="gray">{t('signup.simulated')}</Pill></div>
         <ErrorNote error={emails.error} />
         {(emails.data ?? []).map((m, i) => {
@@ -203,7 +221,7 @@ function VerifyStep({ draft }: { draft: SignupDraft }) {
           );
         })}
         <p className="muted small-print">{t('signup.verify.simulatedNote')}</p>
-      </section>
+      </section>}
     </div>
   );
 }
@@ -226,14 +244,15 @@ function VerifyLink({ token }: { token: string }) {
   );
 }
 
-// ---------------------------------------------------------------- 5. payment (SIMULATED)
+// ---------------------------------------------------------------- 5. payment (Stripe TEST mode, or SIMULATED)
 
-function PaymentStep() {
+function PaymentStep({ draft }: { draft: SignupDraft }) {
   const t = useT();
   const checkout = useApi(() => api.checkout(), []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const c = checkout.data;
+  const stripe = draft.paymentProvider === 'STRIPE';
   // the browser leaves for the provider's page; it comes back to /signup/activating
   const pay = () => { setBusy(true); setError(null); api.pay().catch(e => { setError(e); setBusy(false); }); };
   if (!c) return <ErrorNote error={checkout.error} />;
@@ -250,12 +269,21 @@ function PaymentStep() {
           <div className="checkout-line"><span>{t('signup.payment.next')}</span><b>{formatDay(c.nextFullPayment)}</b></div>
           <p className="muted small-print">{t('signup.payment.rule')}</p>
         </section>
-        <section className="stripe-box" aria-label={t('signup.payment.box')} data-testid="simulated-payment">
-          <div className="stripe-top"><span className="stripe-word">{t('signup.payment.box')}</span></div>
-          <p className="stripe-note"><Lock size={13} /> {t('signup.payment.noRealCard')}</p>
-          <ErrorNote error={error} />
-          <button className="stripe-pay" disabled={busy} onClick={pay} data-testid="signup-pay">{busy ? t('common.wait') : t('signup.payment.pay')}</button>
-        </section>
+        {stripe ? (
+          <section className="stripe-box" aria-label={t('signup.payment.stripe')} data-testid="stripe-payment">
+            <div className="stripe-top"><span className="stripe-word">{t('signup.payment.stripe')}</span> <Pill tone="gray">{t('signup.payment.stripeTest')}</Pill></div>
+            <p className="stripe-note"><Lock size={13} /> {t('signup.payment.noRealCard')}</p>
+            <ErrorNote error={error} />
+            <button className="stripe-pay" disabled={busy} onClick={pay} data-testid="signup-pay">{busy ? t('common.wait') : t('signup.payment.payStripe')}</button>
+          </section>
+        ) : (
+          <section className="stripe-box" aria-label={t('signup.payment.box')} data-testid="simulated-payment">
+            <div className="stripe-top"><span className="stripe-word">{t('signup.payment.box')}</span></div>
+            <p className="stripe-note"><Lock size={13} /> {t('signup.payment.noRealCard')}</p>
+            <ErrorNote error={error} />
+            <button className="stripe-pay" disabled={busy} onClick={pay} data-testid="signup-pay">{busy ? t('common.wait') : t('signup.payment.pay')}</button>
+          </section>
+        )}
       </div>
     </>
   );
@@ -266,41 +294,61 @@ function PaymentStep() {
 function ActivatingStep({ draft }: { draft: SignupDraft }) {
   const t = useT();
   const active = draft.status === 'ACTIVE';
-  // the provider's signed event may take a few seconds: ask again until it has arrived
+  // the platform asks the provider where the payment stands (and its signed event may also
+  // arrive): ask again until the organization is active
   useEffect(() => {
     if (active) return;
-    const timer = setInterval(() => serverChanged(), 3000);
+    const ask = () => { api.confirmPayment().catch(() => serverChanged()); };
+    ask();
+    const timer = setInterval(ask, 3000);
     return () => clearInterval(timer);
   }, [active]);
   return (
     <div className="soft-card signup-center" data-testid="signup-activating">
       <span className={`signup-icon ${active ? 'ok' : ''}`}>{active ? <Check size={26} /> : <LoaderCircle size={26} className="spin" />}</span>
       <StepHead step="activating" title={t(active ? 'signup.activating.done' : 'signup.activating.title')} text={t(active ? 'signup.activating.signIn' : 'signup.activating.text')} />
-      {active && <button className="btn-dark" onClick={() => login('/signup/onboarding')} data-testid="signup-sign-in"><LogIn size={15} /> {t('signup.activating.signInButton')}</button>}
+      {/* a session already open in this browser (another organization's account) is closed first */}
+      {active && <button className="btn-dark" onClick={() => switchAccount('/signup/onboarding')} data-testid="signup-sign-in"><LogIn size={15} /> {t('signup.activating.signInButton')}</button>}
     </div>
   );
 }
 
 // ---------------------------------------------------------------- 7. onboarding wizard (signed in)
 
-function OnboardingStep() {
+function OnboardingStep({ draft }: { draft: SignupDraft }) {
   const t = useT();
   const signedIn = useApi(() => accessToken().then(token => token !== null), []);
-  const profile = useApi(() => (signedIn.data ? api.workspace() : Promise.resolve(null)), [signedIn.data]);
-  const progress = useApi(() => (signedIn.data ? api.workspaceProgress() : Promise.resolve(null)), [signedIn.data]);
+  // the signed-in account must be the new organization's: every setting below goes to the
+  // organization of the session, so another account's session would configure ITS organization
+  const access = useApi(() => (signedIn.data ? api.myAccess() : Promise.resolve(null)), [signedIn.data]);
+  const otherAccount = !!draft.orgId && !!access.data && !access.data.some(a => a.organizationId === draft.orgId);
+  const ready = !!signedIn.data && !!access.data && !otherAccount;
+  if (ready && draft.orgId) sessionStorage.setItem('tiko.staff-tenant', draft.orgId);
+  const profile = useApi(() => (ready ? api.workspace() : Promise.resolve(null)), [ready]);
+  const progress = useApi(() => (ready ? api.workspaceProgress() : Promise.resolve(null)), [ready]);
   const [part, setPart] = useState(0);
-  const [values, setValues] = useState({ siteName: '', city: '', address: '', queueName: '', prefix: 'A', inviteEmail: '' });
+  const [values, setValues] = useState({ siteName: null as string | null, city: '', address: '', queueName: '', prefix: 'A', inviteEmail: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [done, setDone] = useState<{ invited: { email: string; temporaryPassword: string } | null } | null>(null);
-  const field = (name: keyof typeof values) => ({ name, value: values[name] || (name === 'siteName' ? profile.data?.name ?? '' : ''), onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValues(v => ({ ...v, [name]: e.target.value })) });
+  const field = (name: keyof typeof values) => ({ name, value: values[name] ?? profile.data?.name ?? '', onChange: (e: React.ChangeEvent<HTMLInputElement>) => setValues(v => ({ ...v, [name]: e.target.value })) });
 
   if (signedIn.data === undefined) return <p className="muted">{t('common.loading')}</p>;
   if (!signedIn.data) {
     return (
       <div className="soft-card signup-center">
         <StepHead step="onboarding" title={t('signup.onboarding.title')} text={t('signup.activating.signIn')} />
-        <button className="btn-dark" onClick={() => login('/signup/onboarding')} data-testid="signup-sign-in"><LogIn size={15} /> {t('signup.activating.signInButton')}</button>
+        <button className="btn-dark" onClick={() => switchAccount('/signup/onboarding')} data-testid="signup-sign-in"><LogIn size={15} /> {t('signup.activating.signInButton')}</button>
+      </div>
+    );
+  }
+  if (access.error) return <ErrorNote error={access.error} />;
+  if (!access.data) return <p className="muted">{t('common.loading')}</p>;
+  if (otherAccount) {
+    return (
+      <div className="soft-card signup-center" data-testid="signup-other-account">
+        <StepHead step="onboarding" title={t('signup.onboarding.otherAccountTitle')} text={t('signup.onboarding.otherAccountText', { organization: draft.orgName || '' })} />
+        <button className="btn-dark" onClick={() => switchAccount('/signup/onboarding')} data-testid="signup-switch-account"><LogIn size={15} /> {t('signup.onboarding.otherAccountButton')}</button>
       </div>
     );
   }
@@ -327,7 +375,7 @@ function OnboardingStep() {
     e.preventDefault();
     if (currentPart < 2) { setPart(currentPart + 1); return; }
     setBusy(true); setError(null);
-    api.onboarding({ ...values, siteName: values.siteName || profile.data?.name || "" }).then(setDone).catch(setError).finally(() => setBusy(false));
+    api.onboarding({ ...values, siteName: values.siteName ?? profile.data?.name ?? '' }).then(setDone).catch(setError).finally(() => setBusy(false));
   };
   const parts: TKey[] = ['signup.onboarding.part1', 'signup.onboarding.part2', 'signup.onboarding.part3'];
   return (

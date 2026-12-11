@@ -10,7 +10,8 @@ import { ApiError, api, type LiveTicket, type OrgType, type Ticket } from '../ap
 import { VocabularyProvider, errorText, formatDate, formatTime, useT } from '../i18n';
 import { useLiveUpdates } from '../shared/use-live-updates';
 import { useApi } from '../shared/use-api';
-import { addDays, casablancaTime, dayOf, today } from '../clock';
+import { addDays, casablancaTime, today } from '../clock';
+import { signedInName } from '../auth';
 import { Brand, ConfirmDialog, ErrorNote, Pill, PrototypeTag } from '../shared/ui';
 
 import { CitizenNavigation } from './CitizenDirectory';
@@ -200,14 +201,19 @@ export function LiveBookingPage({ code, citizenEmail }: { code: string; citizenE
   // until the citizen picks a date, open on the first day with a free slot (today may be over)
   const [searching, setSearching] = useState(true);
   const slots = useApi(() => api.liveSlots(code, day).then(found => ({ ...found, forDay: day })), [code, day]);
-  const available = slots.data?.available.filter(at => at && dayOf(at) === day) ?? [];
+  // only the server's answer for the chosen day: never the previous day's list while the new one loads
+  const available = slots.data?.forDay === day ? slots.data.available.filter(Boolean) : [];
   const selected = available.includes(selection) ? selection : '';
+  // the service's booking window (set by its administrator): the first and last day it may be booked
+  const firstDay = slots.data?.firstDay ?? today();
+  const lastDay = slots.data?.lastDay ?? addDays(today(), 30);
   useEffect(() => {
     if (!searching || slots.loading) return;
     if (!slots.error && slots.data?.forDay !== day) return; // the answer for the previous day
-    if (slots.error || available.length > 0 || day >= addDays(today(), 14)) setSearching(false);
+    if (!slots.error && day < firstDay) { setDay(firstDay); return; } // not bookable that early
+    if (slots.error || available.length > 0 || day >= lastDay || day >= addDays(firstDay, 14)) setSearching(false);
     else setDay(addDays(day, 1));
-  }, [searching, slots.loading, slots.error, slots.data, available.length, day]);
+  }, [searching, slots.loading, slots.error, slots.data, available.length, day, firstDay, lastDay]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -223,7 +229,8 @@ export function LiveBookingPage({ code, citizenEmail }: { code: string; citizenE
         startsAt: selected,
       };
       if (citizenEmail !== undefined) {
-        await api.bookAsCitizen(code, input);
+        // already identified by Keycloak: the account's name and e-mail, nothing to type again
+        await api.bookAsCitizen(code, { startsAt: selected, reason: input.reason, name: signedInName() ?? undefined });
         navigate('/citizen', { replace: true });
       } else {
         const booking = await api.bookLive(code, input);
@@ -238,14 +245,17 @@ export function LiveBookingPage({ code, citizenEmail }: { code: string; citizenE
   }
 
   return <CustomerShell demo={false} color={slots.data?.color}>
-    <Link href={'/queue/' + code} className="back-link">{t('customer.booking.back')}</Link>
+    {/* back where the booking started: the citizen's services, or the queue page for a visitor */}
+    {citizenEmail !== undefined
+      ? <Link href="/citizen/services" className="back-link" data-testid="booking-back">{t('customer.booking.backToServices')}</Link>
+      : <Link href={'/queue/' + code} className="back-link" data-testid="booking-back">{t('customer.booking.back')}</Link>}
     <form className="soft-card book-card booking-form" onSubmit={submit}>
       <h1>{t('customer.booking.title')}</h1>
       {citizenEmail === undefined && <Link href={'/citizen/book/' + encodeURIComponent(code)}
         className="btn-light">{t('customer.citizen.bookWithAccount')}</Link>}
       {slots.data && <p>{slots.data.queueName}</p>}
-      <label className="appointment-field">{t('customer.booking.date')}<input type="date" min={today()}
-        max={addDays(today(), 30)} required value={day} onChange={event => {
+      <label className="appointment-field">{t('customer.booking.date')}<input type="date" min={firstDay}
+        max={lastDay} required value={day} onChange={event => {
           if (event.target.value) setDay(event.target.value);
           setSearching(false);
           setSelection('');
@@ -256,8 +266,12 @@ export function LiveBookingPage({ code, citizenEmail }: { code: string; citizenE
           className={'slot' + (at === selected ? ' selected' : '')} onClick={() => setSelection(at)}>{formatTime(at)}</button>)}
       </div>
       {!searching && !slots.loading && !slots.error && available.length === 0 && <p>{t('customer.booking.noSlots')}</p>}
-      <label className="appointment-field">{t('customer.booking.name')}<input name="name" required maxLength={120} /></label>
-      <label className="appointment-field">{t('customer.booking.email')}<input name="email" type="email" required maxLength={254} defaultValue={citizenEmail} /></label>
+      {citizenEmail !== undefined
+        ? <p className="muted" data-testid="booking-identity">{t('customer.booking.asAccount', { who: signedInName() ? `${signedInName()} (${citizenEmail})` : citizenEmail })}</p>
+        : <>
+          <label className="appointment-field">{t('customer.booking.name')}<input name="name" required maxLength={120} /></label>
+          <label className="appointment-field">{t('customer.booking.email')}<input name="email" type="email" required maxLength={254} /></label>
+        </>}
       <label className="appointment-field">{t('customer.booking.reason')}<input name="reason" maxLength={500} /></label>
       <ErrorNote error={error ?? slots.error} />
       <button className="btn-dark full-width" disabled={!selected || busy}>{t(busy ? 'common.wait' : 'customer.booking.submit')}</button>
@@ -325,9 +339,6 @@ function TicketContent({ ticket, demo = true }: { ticket: Ticket | LiveTicket; d
   const t = useT();
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [departing, setDeparting] = useState(false);
-  const [departureConfirmed, setDepartureConfirmed] = useState(false);
-  const departed = departureConfirmed || ('departedAt' in ticket && Boolean(ticket.departedAt));
   const siteName = 'siteName' in ticket ? ticket.siteName : '';
   const inService = ticket.status === 'IN_SERVICE';
   const live = inService || ticket.status === 'WAITING' || ticket.status === 'CALLED';
@@ -336,25 +347,10 @@ function TicketContent({ ticket, demo = true }: { ticket: Ticket | LiveTicket; d
 
   if (!live) {
     const key = ticket.status === 'SERVED' ? 'customer.ticket.served' : ticket.status === 'NO_SHOW' ? 'customer.ticket.noShow' : 'customer.ticket.cancelled';
-    const depart = async () => {
-      setDeparting(true);
-      setError(null);
-      try {
-        await api.confirmDeparture(ticket.id);
-        setDepartureConfirmed(true);
-      } catch (failure) {
-        setError(failure);
-      } finally {
-        setDeparting(false);
-      }
-    };
     return <CustomerShell demo={demo}>{!demo && <CitizenNavigation current="ticket" />}<div className="empty-state">
       <div className="empty-icon"><TicketIcon size={25} /></div><div className="label">{ticket.code}</div><h1>{t(key)}</h1>
       <p className="muted">{siteName ? `${siteName} · ` : ''}{ticket.queueName}</p>
       <ErrorNote error={error} />
-      {departed && <p role="status">{t('customer.ticket.departureConfirmed')}</p>}
-      {!demo && ticket.status === 'SERVED' && !ticket.readOnly && !departed &&
-        <button className="btn-dark" onClick={depart} disabled={departing}>{t('customer.ticket.confirmDeparture')}</button>}
     </div></CustomerShell>;
   }
   return (

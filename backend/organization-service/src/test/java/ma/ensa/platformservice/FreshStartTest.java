@@ -23,7 +23,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * reference data only. No organization, site, membership or audit line exists until a real flow
  * creates one.
  */
-@SpringBootTest
+// MockMvc only sees the application context: keep actuator on it here (9090 in real runs, Story CYBER-632)
+@SpringBootTest(properties = "management.server.port=${server.port}")
 class FreshStartTest {
 
     static final String URL = PostgresSupport.freshDatabase("platform_fresh_start");

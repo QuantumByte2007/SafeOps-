@@ -35,7 +35,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 class PaymentProviderTest {
 
     static final Instant NOW = Instant.parse("2026-11-21T10:00:00Z");
-    static final Clock CLOCK = Clock.fixed(NOW, ZoneId.of("Africa/Casablanca"));
+    static final Clock CLOCK = Clock.fixed(NOW, ma.ensa.tiko.context.TikoTime.ZONE);
     static final String SECRET = "whsec_test_secret_for_unit_tests_0123456789";
     static final String KEY = "sk_test_unit_key_0123456789abcdef";
 
@@ -126,6 +126,55 @@ class PaymentProviderTest {
                 .andRespond(withStatus(HttpStatus.UNAUTHORIZED).body("{\"error\":{\"message\":\"Invalid API Key provided: " + KEY + "\"}}"));
         StripePaymentProvider failing = new StripePaymentProvider(KEY, SECRET, builder, "https://api.stripe.com", CLOCK);
         Throwable error = catchThrowable(() -> failing.startCheckout(request(100)));
+        assertThat(error).isInstanceOf(ProviderUnavailableException.class);
+        assertThat(error.getMessage()).contains("401").doesNotContain(KEY);
+    }
+
+    @Test
+    void stripeWithoutAWebhookSecretStartsButRefusesEveryWebhook() {
+        StripePaymentProvider stripe = new StripePaymentProvider(KEY, "", RestClient.builder(), "https://api.stripe.com", CLOCK);
+        byte[] body = "{\"id\":\"evt_1\"}".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> stripe.verify(body, "t=1,v1=00")).isInstanceOf(InvalidSignatureException.class);
+    }
+
+    @Test
+    void stripeLookupGivesAnEventOnlyForACompletedAndPaidSession() {
+        String paid = "{\"id\":\"cs_test_123\",\"status\":\"complete\",\"payment_status\":\"paid\",\"created\":1795255200,"
+                + "\"metadata\":{\"payment_id\":\"00000000-0000-4000-8000-000000000001\"}}";
+        String open = "{\"id\":\"cs_test_123\",\"status\":\"open\",\"payment_status\":\"unpaid\",\"created\":1795255200,"
+                + "\"metadata\":{\"payment_id\":\"00000000-0000-4000-8000-000000000001\"}}";
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("https://api.stripe.com/v1/checkout/sessions/cs_test_123"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header("Authorization", "Bearer " + KEY))
+                .andRespond(withSuccess(open, MediaType.APPLICATION_JSON));
+        server.expect(requestTo("https://api.stripe.com/v1/checkout/sessions/cs_test_123"))
+                .andRespond(withSuccess(paid, MediaType.APPLICATION_JSON));
+        StripePaymentProvider stripe = new StripePaymentProvider(KEY, SECRET, builder, "https://api.stripe.com", CLOCK);
+
+        assertThat(stripe.lookup("cs_test_123")).isEmpty();
+        var event = stripe.lookup("cs_test_123").orElseThrow();
+        assertThat(event.id()).isEqualTo("lookup:cs_test_123");
+        assertThat(event.isCheckoutCompleted()).isTrue();
+        assertThat(event.paid()).isTrue();
+        assertThat(event.providerRef()).isEqualTo("cs_test_123");
+        assertThat(event.paymentId()).isEqualTo(UUID.fromString("00000000-0000-4000-8000-000000000001"));
+        assertThat(event.createdAt()).isEqualTo(Instant.ofEpochSecond(1795255200));
+        server.verify();
+
+        // a reference that is not a Checkout Session id is never sent to Stripe
+        assertThat(stripe.lookup("../v1/customers")).isEmpty();
+    }
+
+    @Test
+    void stripeLookupHidesItsErrors() {
+        RestClient.Builder builder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        server.expect(requestTo("https://api.stripe.com/v1/checkout/sessions/cs_test_9"))
+                .andRespond(withStatus(HttpStatus.UNAUTHORIZED).body("{\"error\":{\"message\":\"Invalid API Key provided: " + KEY + "\"}}"));
+        StripePaymentProvider stripe = new StripePaymentProvider(KEY, SECRET, builder, "https://api.stripe.com", CLOCK);
+        Throwable error = catchThrowable(() -> stripe.lookup("cs_test_9"));
         assertThat(error).isInstanceOf(ProviderUnavailableException.class);
         assertThat(error.getMessage()).contains("401").doesNotContain(KEY);
     }

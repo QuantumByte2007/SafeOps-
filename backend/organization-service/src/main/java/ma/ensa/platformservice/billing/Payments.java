@@ -63,6 +63,8 @@ public class Payments {
         } catch (PriceNotSetException e) {
             throw new ApiException(HttpStatus.CONFLICT, "PRICE_NOT_SET");
         } catch (ProviderUnavailableException e) {
+            // the provider's answer status only (the message never holds a key or card data)
+            org.slf4j.LoggerFactory.getLogger(Payments.class).warn("payment provider {} unavailable: {}", provider.code(), e.getMessage());
             throw new ApiException(HttpStatus.BAD_GATEWAY, "PAYMENT_PROVIDER_UNAVAILABLE");
         }
         platform.run(() -> jdbc.sql("UPDATE payment SET provider_ref = ? WHERE id = ?").params(checkout.providerRef(), paymentId).update());

@@ -88,7 +88,8 @@ public class PublicQueueService {
                     .toList();
             return new BookingQueue(queue.getId(), queue.getOrganizationId(), queue.getSiteId(), policy.nameOr(queue.getName()),
                     BookingCalendar.effectiveHours(intervals, queue.hasBookingSchedule(), policy), policy.durationMinutes(), policy.color(),
-                    capacity(queue.getOrganizationId()));
+                    capacity(queue.getOrganizationId()), policy.booking().slotMinutes(), policy.booking().placesPerSlot(),
+                    policy.booking().fromDays(), policy.booking().maxDays());
         });
     }
 
@@ -102,6 +103,28 @@ public class PublicQueueService {
         String code = tenants.as(inside(organization, site), "", () ->
                 queues.findById(id).map(ServiceQueue::getPublicCode).orElseThrow(PublicQueueService::notFound));
         return bookingQueue(code);
+    }
+
+    /** A ticket made from an appointment, as appointment-service knows it. */
+    public record AppointmentTicket(UUID appointmentId, UUID ticketId, String organizationId, String siteId) {}
+
+    /** How a ticket made from an appointment ended: SERVED, NO_SHOW or CANCELLED. */
+    public record AppointmentOutcome(UUID appointmentId, TicketStatus status) {}
+
+    /**
+     * The tickets of these appointments that are over (the agent served them, the customer missed the
+     * call, or the ticket was cancelled). A ticket still waiting or in service is left out. Each one is
+     * read inside its own organization and site, and must be the ticket of that very appointment.
+     */
+    @Transactional(readOnly = true)
+    public List<AppointmentOutcome> appointmentOutcomes(List<AppointmentTicket> asked) {
+        var ended = new java.util.ArrayList<AppointmentOutcome>();
+        for (AppointmentTicket a : asked) {
+            tenants.as(inside(a.organizationId(), a.siteId()), "", () -> tickets.findById(a.ticketId()))
+                    .filter(ticket -> a.appointmentId().equals(ticket.getAppointmentId()) && !ticket.isActive())
+                    .ifPresent(ticket -> ended.add(new AppointmentOutcome(a.appointmentId(), ticket.getStatus())));
+        }
+        return ended;
     }
 
     public UUID takeForAppointment(Arrival request) {
@@ -263,19 +286,6 @@ public class PublicQueueService {
         });
     }
 
-    public PublicTicketView confirmDeparture(UUID id) {
-        TicketRepository.TicketLocation found = location(id);
-        if (!acceptsNewWork(found.getOrganizationId(), found.getSiteId())) {
-            throw unavailable();
-        }
-        return tenants.as(inside(found.getOrganizationId(), found.getSiteId()), "", () -> {
-            Ticket ticket = tickets.findByIdForUpdate(id).orElseThrow(PublicQueueService::notFound);
-            ticket.confirmDeparture();
-            tickets.flush();
-            return view(ticket, false);
-        });
-    }
-
     // ---------------------------------------------------------------- helpers
 
     private boolean acceptsNewWork(String organizationId, String siteId) {
@@ -334,7 +344,7 @@ public class PublicQueueService {
         long stations = 1;
         long sharedMinutes = 0;
         if (policy.configuredCounters()) {
-            var now = java.time.LocalTime.now(java.time.ZoneId.of("Africa/Casablanca"));
+            var now = java.time.LocalTime.now(ma.ensa.tiko.context.TikoTime.ZONE);
             if (!queue.isOpen() || (policy.opensAt() != null && (now.isBefore(java.time.LocalTime.parse(policy.opensAt()))
                     || !now.isBefore(java.time.LocalTime.parse(policy.closesAt()))))) return null;
             var ids = policy.stations().stream().filter(row -> row.active() && !row.maintenance())

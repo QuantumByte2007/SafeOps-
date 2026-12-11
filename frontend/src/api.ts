@@ -160,6 +160,11 @@ export type BillingOverview = {
 export type ServiceDefinition = {
   id: string; code: string; name: string; description: string; prefix: string;
   durationMinutes: number; appointmentEnabled: boolean; walkInEnabled: boolean; active: boolean; queueCode: string | null;
+  /**
+   * Booking rules set by the administrator: slot length (null: the duration), people per slot (null:
+   * as many as the counters can take), and the days open to booking, counted from today (0: the same day).
+   */
+  slotMinutes?: number | null; placesPerSlot?: number | null; bookingFromDays?: number; bookingMaxDays?: number;
 } & ResourceHours;
 export type ResourceHours = { opensAt?: string | null; closesAt?: string | null };
 export type CounterDefinition = { id: string; code: string; name: string; active: boolean; maintenance: boolean; serviceIds: string[] } & ResourceHours;
@@ -207,6 +212,8 @@ export type SignupDraft = {
   emailVerified: boolean; orgId: string | null; onboarded: boolean;
   /** The organization's status once the account exists (PENDING_PAYMENT until paid). */
   status?: OrgStatus | null;
+  /** FAKE or STRIPE (test mode), once the account exists. */
+  paymentProvider?: string | null;
 };
 export type Checkout = {
   plan: PlanCode; monthlyPrice: number | null;
@@ -231,7 +238,7 @@ export type Scenario = { plan: PlanCode; status: OrgStatus; suspensionReason: Su
 /** Same shape the real server will use: an HTTP status and a stable code the screens translate. */
 export const ERROR_CODES = [
   'ENROLLMENT_REQUIRED', 'ORGANIZATION_REQUIRED', 'MODULE_LOCKED', 'PLAN_LIMIT', 'ORG_SUSPENDED', 'ORG_NOT_ACTIVE', 'FORBIDDEN', 'NOT_FOUND',
-  'EMAIL_UNVERIFIED', 'DOMAIN_DNS_PENDING', 'SERVICE_UNAVAILABLE', 'LAST_ADMIN', 'PLAN_CHANGE_BLOCKED', 'APPOINTMENT_LIMIT', 'QUEUE_CLOSED', 'QUEUE_LINKED_SERVICE', 'COUNTER_OCCUPIED', 'COUNTER_UNAVAILABLE', 'SLOT_UNAVAILABLE', 'CHECK_IN_WINDOW', 'CHECK_IN_REFUSED', 'INVALID_CHECK_IN_CODE',
+  'EMAIL_UNVERIFIED', 'DOMAIN_DNS_PENDING', 'SERVICE_UNAVAILABLE', 'LAST_ADMIN', 'PLAN_CHANGE_BLOCKED', 'APPOINTMENT_LIMIT', 'QUEUE_CLOSED', 'QUEUE_LINKED_SERVICE', 'COUNTER_OCCUPIED', 'COUNTER_UNAVAILABLE', 'SLOT_UNAVAILABLE', 'ALREADY_BOOKED_THAT_DAY', 'OUTSIDE_BOOKING_WINDOW', 'INVALID_BOOKING_WINDOW', 'CHECK_IN_WINDOW', 'CHECK_IN_REFUSED', 'INVALID_CHECK_IN_CODE',
   'SLOT_TAKEN', 'INVALID', 'READ_ONLY', 'TRANSITION_REFUSED',
   // sent by the real backend
   'UNAUTHENTICATED', 'NO_ORGANIZATION', 'PLATFORM_UNAVAILABLE', 'EMAIL_TAKEN', 'WEAK_PASSWORD', 'EMAIL_NOT_VERIFIED',
@@ -393,7 +400,6 @@ export const api = {
   takeLiveTicket: server.takeLiveTicket,
   liveTicket: server.liveTicket,
   cancelLiveTicket: server.cancelLiveTicket,
-  confirmDeparture: server.confirmDeparture,
 
   // public customer pages: reached by QR code or link, no account - PROTOTYPE store (step 2B)
   publicQueue: (code: string) => memory.call(() => memory.publicQueue(code)),
@@ -412,6 +418,7 @@ export const api = {
   signupVerify: server.signupVerify,
   checkout: server.checkout,
   pay: server.pay,
+  confirmPayment: server.confirmPayment,
   completeFakePayment: server.completeFakePayment,
   onboarding: server.onboarding,
   workspaceProgress: server.workspaceProgress,

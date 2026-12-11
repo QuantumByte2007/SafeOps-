@@ -1,0 +1,93 @@
+# Brings the tiko realm to the expected state (keycloak-bootstrap.sh, idempotent). It sets the
+# two client secrets from tiko-secrets, so the gateway and organization-service read them from the
+# same Secret: no file hand-off and no Kubernetes API access for this Job.
+# A Job's pod template cannot change: delete the Job before re-applying a changed version.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: keycloak-bootstrap
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels:
+        app: keycloak-bootstrap
+        app.kubernetes.io/name: keycloak-bootstrap
+        role: identity-bootstrap
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: quay.io/keycloak/keycloak:26.7.5
+          command: ["/bin/bash", "-ec"]
+          args:
+            - |
+              tr -d '\r' < /scripts/keycloak-bootstrap.sh > /tmp/keycloak-bootstrap.sh
+              exec /bin/bash /tmp/keycloak-bootstrap.sh
+          env:
+            - name: KC_URL
+              value: http://keycloak:8080
+            - name: KC_ADMIN
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: KC_ADMIN}}
+            - name: KC_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: KC_ADMIN_PASSWORD}}
+            - name: BACKEND_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: PROVIDER_CLIENT_SECRET}}
+            - name: PLATFORM_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: PLATFORM_CLIENT_SECRET}}
+            - name: FRONTEND_ORIGINS
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_FRONTEND_ORIGINS}}
+            - name: TIKO_SMTP_HOST
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_SMTP_HOST}}
+            - name: TIKO_SMTP_PORT
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_SMTP_PORT}}
+            - name: TIKO_SMTP_AUTH
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_SMTP_AUTH}}
+            - name: TIKO_SMTP_STARTTLS
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_SMTP_STARTTLS}}
+            - name: TIKO_MAIL_FROM
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_MAIL_FROM}}
+            - name: TIKO_SMTP_USER
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: TIKO_SMTP_USER}}
+            - name: TIKO_SMTP_PASSWORD
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: TIKO_SMTP_PASSWORD}}
+            # the script also writes the secrets it read back to files, as for compose:
+            # here they stay in this pod's memory and disappear with it
+            - name: OUT_DIR
+              value: /tmp/gateway
+            - name: PLATFORM_OUT_DIR
+              value: /tmp/platform
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      volumes:
+        - name: scripts
+          configMap:
+            name: keycloak-bootstrap
+            defaultMode: 0444
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 64Mi

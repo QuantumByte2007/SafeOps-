@@ -29,6 +29,8 @@ type ServerAppointment = { id: string; siteId: string; queueId: number; startsAt
 type ServerSignupStatus = {
   organizationId: string; organizationName: string; type: OrgType; plan: PlanCode; status: OrgStatus; email: string; emailVerified: boolean;
   checkout: { plan: PlanCode; monthlyPriceMinor: number | null; periodStart: string; periodEnd: string; days: number; daysInMonth: number; nextFullPayment: string };
+  /** FAKE or STRIPE (test mode) */
+  paymentProvider: string;
 };
 export type Invitation = { member: StaffMember; temporaryPassword: string };
 export type OutboxMessage = { recipient: string; subject: string; body: string };
@@ -50,7 +52,8 @@ export type LiveAppointment = {
   ticketId: string | null;
   serviceName: string | null;
 };
-export type LiveSlots = { queueName: string; available: string[]; color?: string };
+/** firstDay..lastDay: the days the service may be booked (its administrator's window). */
+export type LiveSlots = { queueName: string; available: string[]; color?: string; firstDay?: string; lastDay?: string };
 
 export type LiveQueue = Pick<Queue, 'open' | 'waiting'> & {
   estimatedWaitMinutes: number | null;
@@ -81,7 +84,8 @@ const bookingsPath = '/api/public/appointments';
 const citizenAppointments = '/api/citizen/appointments';
 export const citizenMe = () => http<{ email: string }>('GET', '/api/citizen/me');
 export const citizenBookings = () => http<LiveAppointment[]>('GET', citizenAppointments);
-export const bookAsCitizen = (code: string, input: { startsAt: string; name: string; email: string; reason: string }) =>
+/** The server keeps the account's e-mail: a signed-in citizen only says when (and, optionally, why). */
+export const bookAsCitizen = (code: string, input: { startsAt: string; name?: string; reason: string }) =>
   http<LiveAppointment>('POST', citizenAppointments + '/queues/' + encodeURIComponent(code), input);
 export const citizenBookingSlots = (id: string, day: string) => http<LiveSlots>('GET', citizenAppointments + '/' + encodeURIComponent(id) + '/slots?day=' + encodeURIComponent(day));
 export const rescheduleCitizenBooking = (id: string, startsAt: string) => http<LiveAppointment>('POST', citizenAppointments + '/' + encodeURIComponent(id) + '/reschedule', { startsAt });
@@ -114,8 +118,6 @@ export const liveTicket = (id: string) =>
   http<LiveTicket>('GET', `/api/public/tickets/${encodeURIComponent(id)}`, undefined, publicRequest);
 export const cancelLiveTicket = (id: string) =>
   http<LiveTicket>('POST', `/api/public/tickets/${encodeURIComponent(id)}/cancel`, undefined, publicRequest);
-export const confirmDeparture = (id: string) =>
-  http<LiveTicket>('POST', `/api/public/tickets/${encodeURIComponent(id)}/departure`, undefined, publicRequest);
 
 // ---------------------------------------------------------------- organization space
 
@@ -325,9 +327,10 @@ export const resolvePaymentReview = (eventId: string) =>
 // ---------------------------------------------------------------- signup
 
 /**
- * The unfinished signup lives in this tab only (sessionStorage): the choices made before the
- * account exists, then the signup id and its secret token, which prove the browser's right to
- * follow the signup (verify, pay) before it can sign in.
+ * The unfinished signup lives in this browser (localStorage, so the confirmation link opened from
+ * the mailbox in another tab continues the same signup): the choices made before the account
+ * exists, then the signup id and its secret token, which prove the browser's right to follow the
+ * signup (verify, pay) before it can sign in.
  */
 type Stored = { type: OrgType | null; plan: PlanCode | null; orgName: string; adminName: string; email: string; signupId: string | null; signupToken: string | null };
 const KEY = 'tiko-signup';
@@ -335,14 +338,15 @@ const empty = (): Stored => ({ type: null, plan: null, orgName: '', adminName: '
 
 function stored(): Stored {
   try {
-    return { ...empty(), ...(JSON.parse(sessionStorage.getItem(KEY) ?? '{}') as Partial<Stored>) };
+    return { ...empty(), ...(JSON.parse(localStorage.getItem(KEY) ?? sessionStorage.getItem(KEY) ?? '{}') as Partial<Stored>) };
   } catch {
     return empty();
   }
 }
 function store(value: Stored) {
   try {
-    sessionStorage.setItem(KEY, JSON.stringify(value));
+    localStorage.setItem(KEY, JSON.stringify(value));
+    sessionStorage.removeItem(KEY); // the earlier place of an unfinished signup
   } catch { /* private mode: the signup cannot be resumed after a reload */ }
   serverChanged();
 }
@@ -367,7 +371,7 @@ export async function signupDraft(): Promise<SignupDraft> {
     type: status?.type ?? s.type, plan: status?.plan ?? s.plan,
     orgName: status?.organizationName ?? s.orgName, adminName: s.adminName, email: status?.email ?? s.email,
     emailVerified: status?.emailVerified ?? false, orgId: status?.organizationId ?? null, status: status?.status ?? null,
-    onboarded: false,
+    onboarded: false, paymentProvider: status?.paymentProvider ?? null,
   };
 }
 
@@ -387,15 +391,30 @@ export async function signupAccount(orgName: string, adminName: string, email: s
   return signupDraft();
 }
 
-/** SIMULATED e-mail: the messages the platform "sent" for this signup (no e-mail leaves the server). */
-export async function signupEmails(): Promise<OutboxMessage[]> {
+/**
+ * SIMULATED e-mail: the messages the platform "sent" for this signup (no e-mail leaves the server).
+ * Null when the platform sends real e-mails (the server answers 404): the message is in the mailbox.
+ */
+export async function signupEmails(): Promise<OutboxMessage[] | null> {
   const s = stored();
   if (!s.signupId) return [];
-  return http<OutboxMessage[]>('GET', `/api/platform/signup/${encodeURIComponent(s.signupId)}/emails`, undefined, { auth: false, headers: signupHeaders(s) });
+  try {
+    return await http<OutboxMessage[]>('GET', `/api/platform/signup/${encodeURIComponent(s.signupId)}/emails`, undefined, { auth: false, headers: signupHeaders(s) });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }
 }
 
+/**
+ * Uses the link of the verification e-mail. The platform answers a signup session for this
+ * organization: the browser that opened the link (another tab, another browser) follows the same
+ * signup from here, even when it never saw the start of it.
+ */
 export const signupVerify = async (token: string) => {
-  await http<{ verified: boolean }>('POST', '/api/platform/signup/verify', { token }, { auth: false });
+  const resumed = await http<{ verified: boolean; signupId: string; signupToken: string }>('POST', '/api/platform/signup/verify', { token }, { auth: false });
+  // the organization's name, type, plan and address come back from the server with this session
+  store({ ...empty(), adminName: stored().adminName, signupId: resumed.signupId, signupToken: resumed.signupToken });
 };
 
 export async function checkout(): Promise<Checkout> {
@@ -416,6 +435,15 @@ export async function pay() {
   const { redirectUrl } = await http<{ redirectUrl: string }>('POST', `/api/platform/signup/${encodeURIComponent(s.signupId)}/checkout`, undefined,
     { auth: false, headers: signupHeaders(s) });
   window.location.assign(redirectUrl);
+}
+
+/** Back from the payment page: the platform asks the provider where the payment stands (never the browser). */
+export async function confirmPayment() {
+  const s = stored();
+  if (!s.signupId) return;
+  await http<{ status: string }>('POST', `/api/platform/signup/${encodeURIComponent(s.signupId)}/checkout/confirm`, undefined,
+    { auth: false, headers: signupHeaders(s) });
+  serverChanged();
 }
 
 /** The fake provider's page: "pay" the session (the platform signs and processes the event). */

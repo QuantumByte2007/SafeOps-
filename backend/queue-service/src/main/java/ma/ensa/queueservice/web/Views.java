@@ -37,7 +37,8 @@ public final class Views {
      */
     public record CapacityStation(UUID id, List<Long> queueIds, java.time.LocalTime opensAt, java.time.LocalTime closesAt) {}
 
-    public record BookingQueue(Long id, String organizationId, String siteId, String name, List<WeeklyHoursView> hours, Integer durationMinutes, String color, List<CapacityStation> capacity) {}
+    public record BookingQueue(Long id, String organizationId, String siteId, String name, List<WeeklyHoursView> hours, Integer durationMinutes, String color, List<CapacityStation> capacity,
+                               Integer slotMinutes, Integer placesPerSlot, int bookingFromDays, int bookingMaxDays) {}
 
     public record PublicQueueView(String code, boolean available, String queueName, boolean open, long waiting, Long estimatedWaitMinutes, boolean appointmentEnabled, boolean arrivalRequired, String color) {
     }
@@ -54,7 +55,7 @@ public final class Views {
     public record TransferRequest(@NotNull Long toQueueId) {
     }
 
-    /** Simple statistics (every plan): today, Africa/Casablanca. */
+    /** Simple statistics (every plan): today, UTC+0. */
     public record SimpleStats(String day, long waiting, long servedToday, long noShowToday, long cancelledToday, long ticketsToday) {
     }
 

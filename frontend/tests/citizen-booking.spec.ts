@@ -23,6 +23,7 @@ test.skip(!accounts.resident || !accounts.residentAddress || !process.env.BASE_U
   'run scripts/e2e/scenario.py first and set BASE_URL to the residentAddress it wrote');
 
 test('a citizen books from the organization address', async ({ page }) => {
+  test.setTimeout(120_000); // may try several days: one appointment a day per service
   await page.goto(accounts.residentAddress + '/citizen');
   await page.getByRole('button', { name: 'Se connecter' }).click();
   await page.locator('#username').fill(accounts.resident);
@@ -40,20 +41,41 @@ test('a citizen books from the organization address', async ({ page }) => {
   await expect(page.getByTestId('my-space')).toHaveText('Mon espace', { timeout: 15_000 });
 
   await page.getByRole('link', { name: 'Prendre rendez-vous' }).first().click();
+  // the way back leads to the services the booking started from, not to the queue's ticket page
+  await page.getByTestId('booking-back').click();
+  await expect(page).toHaveURL(/\/citizen\/services$/);
+  await page.getByRole('link', { name: 'Prendre rendez-vous' }).first().click();
+  // signed in with Keycloak: the account's identity is shown, nothing to type again
+  await expect(page.getByTestId('booking-identity')).toContainText(accounts.resident);
+  await expect(page.locator('input[name="name"], input[name="email"]')).toHaveCount(0);
   // the form looks for the first day with a free slot by itself
-  const slot = page.locator('button.slot').first();
+  let slot = page.locator('button.slot').first();
   await expect(slot).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Aucun créneau disponible ce jour.')).toHaveCount(0);
-  const day = await page.locator('input[type="date"]').inputValue();
-  const time = (await slot.innerText()).trim();
-  await slot.click();
-  await page.locator('input[name="name"]').fill('Usager Navigateur');
-  await page.getByRole('button', { name: 'Confirmer le rendez-vous' }).click();
+  let day = '';
+  let time = '';
+  // one appointment a day per service: a day the citizen already holds is refused with a message,
+  // the next day is tried (earlier runs and the scenario booked some days already)
+  for (let attempt = 0; attempt < 10; attempt++) {
+    day = await page.locator('input[type="date"]').inputValue();
+    slot = page.locator('button.slot').first();
+    await expect(slot).toBeVisible({ timeout: 15_000 });
+    time = (await slot.innerText()).trim();
+    await slot.click();
+    await page.getByRole('button', { name: 'Confirmer le rendez-vous' }).click();
+    const refused = page.getByText('Vous avez déjà un rendez-vous ce jour-là pour cette prestation.', { exact: false });
+    await page.waitForURL(/\/citizen$/, { timeout: 4_000 }).catch(() => undefined);
+    if (/\/citizen$/.test(page.url())) break;
+    await expect(refused).toBeVisible();
+    const next = new Date(day + 'T12:00:00Z');
+    next.setUTCDate(next.getUTCDate() + 1);
+    await page.locator('input[type="date"]').fill(next.toISOString().slice(0, 10));
+  }
 
   await expect(page).toHaveURL(/\/citizen$/);
   const [year, month, date] = day.split('-').map(Number);
   const label = new Date(year, month - 1, date).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-  // one more appointment at that time (a slot can hold several, one per counter)
+  // one more appointment at that time (a slot can hold several)
   const at = `${label} ${time}`;
   const already = before.split(at).length - 1;
   await expect(page.getByText(at)).toHaveCount(already + 1);

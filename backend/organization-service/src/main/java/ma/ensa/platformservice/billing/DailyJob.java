@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * The daily billing job, for one day of the Africa/Casablanca calendar. For each organization:
+ * The daily billing job, for one day of the UTC+0 calendar. For each organization:
  * <ol>
  *     <li>cancelled at period end and the due date D reached: CANCELLED (open invoices of the next
  *     periods are voided);</li>
@@ -66,8 +66,8 @@ public class DailyJob {
         this.purge = purge;
     }
 
-    /** Every night at 00:05, Casablanca time. */
-    @Scheduled(cron = "${platform.billing.daily-cron:0 5 0 * * *}", zone = "Africa/Casablanca")
+    /** Every night at 00:05 (UTC+0). */
+    @Scheduled(cron = "${platform.billing.daily-cron:0 5 0 * * *}", zone = ma.ensa.tiko.context.TikoTime.CRON_ZONE)
     public void nightly() {
         Report report = run(calendar.today());
         log.info("daily billing job {}: {} status change(s), {} purge(s)", report.day(), report.changed(), report.purged());

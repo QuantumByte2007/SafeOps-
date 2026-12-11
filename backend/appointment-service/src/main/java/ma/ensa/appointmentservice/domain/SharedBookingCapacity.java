@@ -39,7 +39,7 @@ final class SharedBookingCapacity {
     private static boolean permits(BookingQueueClient.CapacityStation station, Booking booking) {
         if (!station.queueIds().contains(booking.queueId())) return false;
         if (station.opensAt() == null) return true;
-        var zone = java.time.ZoneId.of("Africa/Casablanca");
+        var zone = ma.ensa.tiko.context.TikoTime.ZONE;
         var start = booking.window().start().atZone(zone);
         var end = booking.window().end().atZone(zone);
         return start.toLocalDate().equals(end.toLocalDate())

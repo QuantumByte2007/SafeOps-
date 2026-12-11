@@ -13,7 +13,8 @@ import java.util.Locale;
 
 /**
  * Picks the payment provider: platform.payments.provider = auto (default), fake or stripe.
- * "auto" uses Stripe when both Stripe keys are present, else the fake provider, so the stack
+ * "auto" uses Stripe when the Stripe secret key is present (the webhook secret is optional),
+ * else the fake provider, so the stack
  * always starts. "stripe" without valid TEST keys stops the service at startup.
  */
 @Configuration
@@ -26,7 +27,7 @@ public class PaymentProviderConfiguration {
         PlatformProperties.Payments payments = properties.payments();
         String choice = payments.provider() == null ? "auto" : payments.provider().trim().toLowerCase(Locale.ROOT);
         PlatformProperties.Stripe stripe = payments.stripe();
-        boolean stripeKeys = stripe != null && notBlank(stripe.secretKey()) && notBlank(stripe.webhookSecret());
+        boolean stripeKeys = stripe != null && notBlank(stripe.secretKey());
         PaymentProvider provider;
         if ("stripe".equals(choice) || ("auto".equals(choice) && stripeKeys)) {
             provider = new StripePaymentProvider(stripe == null ? null : stripe.secretKey(), stripe == null ? null : stripe.webhookSecret(),

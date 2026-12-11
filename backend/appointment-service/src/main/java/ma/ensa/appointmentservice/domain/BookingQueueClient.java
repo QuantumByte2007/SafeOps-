@@ -37,13 +37,29 @@ public class BookingQueueClient {
     public record CapacityStation(UUID id, List<Long> queueIds, LocalTime opensAt, LocalTime closesAt) {
         public CapacityStation(UUID id, List<Long> queueIds) { this(id, queueIds, null, null); }
     }
+    /**
+     * A service's queue as booking sees it. Its administrator's rules: the slot length (null: the
+     * duration), the places per slot (null: what the counters can take) and the booking window, in
+     * days from today (0: the same day).
+     */
     public record BookingQueue(Long id, String organizationId, String siteId, String name, List<Hours> hours,
-                        Integer durationMinutes, String color, List<CapacityStation> capacity) {
+                        Integer durationMinutes, String color, List<CapacityStation> capacity,
+                        Integer slotMinutes, Integer placesPerSlot, Integer bookingFromDays, Integer bookingMaxDays) {
         BookingQueue(Long id, String organizationId, String siteId, String name, List<Hours> hours, Integer durationMinutes) {
             this(id, organizationId, siteId, name, hours, durationMinutes, null, List.of());
         }
-        public BookingQueue { capacity = capacity == null ? List.of() : List.copyOf(capacity); }
+        public BookingQueue(Long id, String organizationId, String siteId, String name, List<Hours> hours,
+                            Integer durationMinutes, String color, List<CapacityStation> capacity) {
+            this(id, organizationId, siteId, name, hours, durationMinutes, color, capacity, null, null, null, null);
+        }
+        public BookingQueue {
+            capacity = capacity == null ? List.of() : List.copyOf(capacity);
+            bookingFromDays = bookingFromDays == null ? 0 : bookingFromDays;
+            bookingMaxDays = bookingMaxDays == null ? 30 : bookingMaxDays;
+        }
         int duration() { return durationMinutes == null ? 30 : durationMinutes; }
+        /** The step between two slots. */
+        int slot() { return slotMinutes != null ? slotMinutes : duration(); }
     }
 
     public BookingQueue getForStaff(long id, String organization, String site) {
@@ -106,6 +122,19 @@ public class BookingQueueClient {
         } catch (RestClientException e) {
             throw unavailable();
         }
+    }
+
+    public record CheckedIn(UUID appointmentId, UUID ticketId, String organizationId, String siteId) {}
+    public record Outcome(UUID appointmentId, String status) {}
+    private record OutcomesRequest(List<CheckedIn> tickets) {}
+
+    /** How the tickets of these checked-in appointments ended; those still live are left out. */
+    List<Outcome> outcomes(List<CheckedIn> checkedIn) {
+        String path = "/internal/appointment-outcomes";
+        var headers = signer.sign(TenantContext.service("appointment-service"), "POST", path);
+        Outcome[] result = http.post().uri(path).headers(target -> headers.forEach(target::set))
+                .body(new OutcomesRequest(checkedIn)).retrieve().body(Outcome[].class);
+        return result == null ? List.of() : List.of(result);
     }
 
     private static ResponseStatusException unavailable() {

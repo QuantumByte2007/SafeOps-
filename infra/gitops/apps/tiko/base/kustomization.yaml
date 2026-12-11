@@ -1,0 +1,58 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: tiko
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: tiko
+    includeSelectors: false
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - ../../../../../k8s/secret.yaml
+  - ../../../../../k8s/postgres.yaml
+  - rabbitmq.yaml
+  - ../overlays/dev/mailpit.yaml
+  - keycloack/keycloak.yaml
+  - keycloack/keycloak-bootstrap-job.yaml
+  - organization-service.yaml
+  - queue-service.yaml
+  - appointment-service.yaml
+  - ticket-service.yaml
+  - user-service.yaml
+  - estimation-service.yaml
+  - notification-service.yaml
+  - onboarding-service.yaml
+  - api-gateway.yaml
+  - frontend.yaml
+  - ../overlays/dev/ingress.yaml
+  - network-policies.yaml
+configMapGenerator:
+  - name: postgres-init
+    files:
+      - postgres/scripts/db-init.sh
+  - name: keycloak-bootstrap
+    files:
+      - keycloack/scripts/keycloak-bootstrap.sh
+# Local images (docker build ... -t tiko/<service>:local). For a registry, e.g. ECR:
+#   kustomize edit set image tiko/api-gateway=<account>.dkr.ecr.<region>.amazonaws.com/tiko/api-gateway:<tag>
+images:
+  - name: tiko/organization-service
+    newTag: local
+  - name: tiko/queue-service
+    newTag: local
+  - name: tiko/appointment-service
+    newTag: local
+  - name: tiko/ticket-service
+    newTag: local
+  - name: tiko/user-service
+    newTag: local
+  - name: tiko/estimation-service
+    newTag: local
+  - name: tiko/notification-service
+    newTag: local
+  - name: tiko/onboarding-service
+    newTag: local
+  - name: tiko/api-gateway
+    newTag: local
+  - name: tiko/frontend
+    newTag: local

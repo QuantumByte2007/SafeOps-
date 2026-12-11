@@ -20,11 +20,16 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/public/appointments")
 public class PublicBookingController {
-    public record Slots(String queueName, List<Instant> available, String color) {}
+    /** The free slots of one day, and the days the service may be booked (its administrator's window). */
+    public record Slots(String queueName, List<Instant> available, String color, java.time.LocalDate firstDay, java.time.LocalDate lastDay) {}
     public record PublicAppointment(UUID id, Instant startsAt, AppointmentStatus status, UUID ticketId, String serviceName) {}
     public record Booking(UUID token, PublicAppointment appointment) {}
     public record BookingRequest(@NotNull @Future Instant startsAt, @Size(max = 500) String reason,
                                  @NotBlank @Size(max = 120) String name, @NotBlank @Email @Size(max = 254) String email) {}
+
+    /** A signed-in citizen books in their own name: the e-mail is their account's, the name is optional. */
+    public record CitizenBookingRequest(@NotNull @Future Instant startsAt, @Size(max = 500) String reason,
+                                        @Size(max = 120) String name) {}
 
     public record CheckInRequest(@NotBlank @Size(max = 100) String proof) {}
 

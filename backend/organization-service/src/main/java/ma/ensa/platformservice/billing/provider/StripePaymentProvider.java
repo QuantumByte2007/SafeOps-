@@ -34,11 +34,13 @@ public class StripePaymentProvider implements PaymentProvider {
         if (secretKey == null || !(secretKey.startsWith("sk_test_") || secretKey.startsWith("rk_test_"))) {
             throw new IllegalStateException("Stripe: only TEST mode secret keys (sk_test_...) are accepted");
         }
-        if (webhookSecret == null || !webhookSecret.startsWith("whsec_")) {
-            throw new IllegalStateException("Stripe: STRIPE_WEBHOOK_SECRET (whsec_...) is required");
+        // optional: without it, payments are confirmed by asking Stripe (lookup) and webhooks are refused
+        boolean noWebhook = webhookSecret == null || webhookSecret.isBlank();
+        if (!noWebhook && !webhookSecret.startsWith("whsec_")) {
+            throw new IllegalStateException("Stripe: STRIPE_WEBHOOK_SECRET must be a whsec_... secret");
         }
         this.secretKey = secretKey;
-        this.webhookSecret = webhookSecret;
+        this.webhookSecret = noWebhook ? null : webhookSecret;
         this.http = http.baseUrl(apiUrl).build();
         this.clock = clock;
     }
@@ -87,7 +89,46 @@ public class StripePaymentProvider implements PaymentProvider {
 
     @Override
     public ProviderEvent verify(byte[] rawBody, String signatureHeader) {
+        if (webhookSecret == null) {
+            throw new InvalidSignatureException("no webhook secret configured");
+        }
         return SignedEvents.verify(rawBody, signatureHeader, webhookSecret, clock);
+    }
+
+    /**
+     * Reads the Checkout Session back from Stripe. Only a completed and paid session gives an
+     * event (id "lookup:" + session id, dated at the session's creation, so a later webhook for the
+     * same payment is never taken as newer than it).
+     */
+    @Override
+    public java.util.Optional<ProviderEvent> lookup(String providerRef) {
+        if (providerRef == null || !providerRef.matches("cs_[A-Za-z0-9_]+")) {
+            return java.util.Optional.empty();
+        }
+        JsonNode session;
+        try {
+            session = http.get().uri("/v1/checkout/sessions/{id}", providerRef)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + secretKey)
+                    .retrieve()
+                    .body(JsonNode.class);
+        } catch (RestClientResponseException e) {
+            throw new ProviderUnavailableException("Stripe refused the lookup: HTTP " + e.getStatusCode().value());
+        } catch (RestClientException e) {
+            throw new ProviderUnavailableException("Stripe could not be reached");
+        }
+        if (session == null || !providerRef.equals(session.path("id").asString(""))
+                || !"complete".equals(session.path("status").asString(""))
+                || !"paid".equals(session.path("payment_status").asString(""))) {
+            return java.util.Optional.empty();
+        }
+        java.util.UUID paymentId;
+        try {
+            paymentId = java.util.UUID.fromString(session.path("metadata").path("payment_id").asString(""));
+        } catch (IllegalArgumentException e) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(new ProviderEvent("lookup:" + providerRef, ProviderEvent.CHECKOUT_COMPLETED,
+                java.time.Instant.ofEpochSecond(session.path("created").asLong(0)), providerRef, true, paymentId));
     }
 
     @Override

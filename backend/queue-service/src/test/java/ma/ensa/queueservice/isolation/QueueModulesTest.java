@@ -63,7 +63,7 @@ class QueueModulesTest {
 
     MockMvc mvc;
     final ContextSigner signer = new ContextSigner(QueueTestDatabase.KEY, Clock.systemUTC(), Duration.ofSeconds(30));
-    String today = LocalDate.now(ZoneId.of("Africa/Casablanca")).toString();
+    String today = LocalDate.now(ma.ensa.tiko.context.TikoTime.ZONE).toString();
 
     @BeforeEach
     void setUp() throws Exception {
@@ -133,8 +133,6 @@ class QueueModulesTest {
         mvc.perform(post("/api/queues/1/call-next").with(as(ESSENTIEL_ADMIN)));
         assertThat(mvc.perform(post("/api/queues/1/call-next").with(as(ESSENTIEL_ADMIN)))
                 .andReturn().getResponse().getStatus()).isEqualTo(409);
-        String departure = "/api/public/tickets/" + first + "/departure";
-        assertThat(mvc.perform(post(departure)).andReturn().getResponse().getStatus()).isEqualTo(409);
         mvc.perform(post("/api/tickets/" + first + "/start").with(as(AGENT)));
         String completion = "/api/tickets/" + first + "/served";
         assertThat(mvc.perform(post(completion).with(as(ESSENTIEL_ADMIN))).andReturn().getResponse().getStatus()).isEqualTo(403);
@@ -143,12 +141,8 @@ class QueueModulesTest {
                 .andReturn().getResponse();
         assertThat(completed.getStatus()).isEqualTo(200);
         assertThat(JsonPath.<String>read(completed.getContentAsString(), "$.current.code")).isEqualTo("A-002");
-        var confirmed = mvc.perform(post(departure)).andReturn().getResponse();
-        assertThat(confirmed.getStatus()).isEqualTo(200);
-        String departedAt = JsonPath.read(confirmed.getContentAsString(), "$.departedAt");
-        assertThat(departedAt).isNotBlank();
-        String repeated = mvc.perform(post(departure)).andReturn().getResponse().getContentAsString();
-        assertThat(JsonPath.<String>read(repeated, "$.departedAt")).isEqualTo(departedAt);
+        // the agent's "served" ends the service: the customer has no departure to confirm
+        assertThat(mvc.perform(post("/api/public/tickets/" + first + "/departure")).andReturn().getResponse().getStatus()).isIn(404, 405);
         String simple = mvc.perform(get("/api/stats").param("siteId", "site-m").with(as(ESSENTIEL_ADMIN))).andReturn().getResponse().getContentAsString();
         assertThat(JsonPath.<Integer>read(simple, "$.ticketsToday")).isEqualTo(2);
         assertThat(JsonPath.<Integer>read(simple, "$.servedToday")).isEqualTo(1);

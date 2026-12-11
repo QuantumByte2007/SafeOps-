@@ -47,13 +47,6 @@ public class InternalTicketController {
         return queues.cancel(id);
     }
 
-    @Module(Module.NONE)
-    @PostMapping("/{id}/departure")
-    public Views.PublicTicketView departure(@PathVariable UUID id) {
-        requireTicketService();
-        return queues.confirmDeparture(id);
-    }
-
     private static void requireTicketService() {
         if (!"ticket-service".equals(TenantContextHolder.require().subject())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "FORBIDDEN");
