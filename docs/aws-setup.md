@@ -1,0 +1,66 @@
+# Configuration AWS de Tiko
+
+Livrable de A2-1 (CYBER-582), story CLOUD-US2 (CYBER-624).
+
+## Compte
+
+- Compte créé avec la **nouvelle expérience AWS** (comptes par projet, AWS Builder ID), **Free Plan**.
+- Le projet **Tiko** a son propre identifiant de compte AWS. Il partage les **100 USD de crédits** avec
+  un autre projet du même compte Builder ID.
+- Le Free Plan s'arrête après 6 mois ou quand les crédits sont épuisés : le compte est alors suspendu,
+  puis effacé au bout de 90 jours sans passage au Paid Plan.
+- Ce qui n'est pas disponible sur ce compte : GuardDuty, IAM Identity Center, Organizations, le choix
+  de la région. Les fonctions avancées ne doivent pas être activées : c'est irréversible et cela
+  supprime la limite de dépense.
+
+## Région
+
+**eu-north-1 (Stockholm).** Elle est imposée par AWS d'après le pays de l'adresse de contact et ne
+peut pas être changée. Vérification : AWS Settings > Project > Overview > Additional Info > Region.
+Toutes les racines Terraform l'utilisent par défaut (variable `region`).
+
+## Accès
+
+- Pas d'utilisateur root : le compte appartient à l'AWS Builder ID de la personne qui l'a créé ; la MFA se règle sur ce Builder ID.
+- Chaque membre qui touche AWS est **invité au projet Tiko** depuis AWS Settings > Team, avec son propre
+  AWS Builder ID. Personne ne partage d'identifiants.
+- Les membres invités ont un accès administrateur au projet, sans accès à la facturation ni à la
+  limite de dépense. On ne peut pas restreindre leurs droits par service.
+- Accès en ligne de commande : `aws login` (AWS CLI 2.32 ou plus), sans clé d'accès. Les utilisateurs
+  IAM ne servent qu'à l'accès programmatique.
+
+## Budget
+
+- Budget mensuel `tiko-monthly`, créé par Terraform dans `infra/terraform/bootstrap` avant toute autre
+  ressource.
+- Montant par défaut : 50 USD (variable `monthly_budget_usd`).
+- Alertes e-mail à 50 %, 80 % et 100 % du montant, envoyées à toute l'équipe (variable
+  `budget_alert_emails`, dans `terraform.tfvars`, hors Git).
+- Les dépenses payées par les crédits sont comptées : sinon aucune alerte ne partirait pendant que les
+  crédits s'épuisent.
+- Les alertes préviennent avec un délai et n'arrêtent rien. Le vrai garde-fou reste la destruction de
+  l'environnement après chaque session (A2-9).
+
+**Test (A2-1).** Mettre `monthly_budget_usd = 1` dans `terraform.tfvars`, appliquer, attendre l'e-mail
+d'alerte, puis remettre le montant réel et appliquer de nouveau. AWS évalue les budgets quelques fois
+par jour : l'e-mail peut mettre plusieurs heures à arriver.
+
+## Tags
+
+Posés sur toutes les ressources par `default_tags` du fournisseur AWS, dans chaque racine :
+
+| Tag | Valeur |
+|---|---|
+| `project` | `tiko` |
+| `owner` | personne responsable de la ressource |
+| `env` | `dev` |
+
+## Socle permanent
+
+Ces ressources de `bootstrap` restent quand l'environnement est détruit (A2-9) :
+
+| Ressource | Pourquoi elle reste | Coût |
+|---|---|---|
+| Bucket S3 de l'état Terraform | il contient l'état de toutes les autres racines | stockage de quelques Ko |
+| Clé KMS de l'état | elle chiffre ce bucket | facturée au mois |
+| Budget `tiko-monthly` | il doit surveiller toutes les sessions | gratuit (budget sans action automatique) |

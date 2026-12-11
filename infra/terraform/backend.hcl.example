@@ -1,0 +1,9 @@
+# Shared S3 backend settings for every root except bootstrap.
+# Write backend.hcl (git-ignored) from the bootstrap output:
+#   cd bootstrap; terraform output -raw backend_hcl > ../backend.hcl
+# Then in a root:  terraform init -backend-config=../backend.hcl
+bucket       = "tiko-tfstate-<account-id>"
+region       = "eu-north-1"
+encrypt      = true
+kms_key_id   = "arn:aws:kms:eu-north-1:<account-id>:key/<key-id>"
+use_lockfile = true

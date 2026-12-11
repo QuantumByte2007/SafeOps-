@@ -1,7 +1,55 @@
 # bootstrap
 
-Remote state (S3 + locking) and the GitHub OIDC role. Created first, by hand once, then managed by Terraform.
+Budget alerts, remote state (S3 + locking) and the GitHub OIDC role. Created first, by hand once,
+then managed by Terraform. Never destroyed with the rest of the environment.
 
-Jira: CYBER-624, A2-2, A2-4
+Jira: CYBER-624, A2-1, A2-2, A2-4
 
-Status: not started
+Status: budget alerts (A2-1) and remote state (A2-2) written, not applied yet. GitHub OIDC role (A2-4)
+not started: the project account shows no "Identity providers" page, so creating an OIDC provider
+must be checked first.
+
+## What it creates
+
+- Monthly cost budget `tiko-monthly` (default 50 USD), e-mail alerts at 50, 80 and 100 %. It is created
+  before any other resource: the KMS key and the bucket depend on it. Usage paid by the Free Tier
+  credits is counted (`include_credit = false`), otherwise the alerts would stay silent while the
+  credits run out.
+- S3 bucket `tiko-tfstate-<account-id>`: versioned, encrypted with its own KMS key, public access
+  blocked, TLS only, old state versions deleted after 90 days. Bucket and key have `prevent_destroy`.
+- KMS key `alias/tiko-tfstate`, with yearly rotation.
+- No DynamoDB table: the other roots lock with `use_lockfile = true` (Terraform 1.10+).
+
+Cost: the KMS key is billed monthly; the budget and the S3 storage of the state are negligible.
+See `docs/aws-setup.md` (region, access, budget, tags, permanent resources).
+
+## Run it (once)
+
+Region: the Tiko project account is in eu-north-1 (assigned by AWS, cannot be changed). Check it in
+AWS Settings > Project > Overview > Region and set `region` if it differs.
+
+```sh
+cd infra/terraform/bootstrap
+cp example.tfvars terraform.tfvars        # git-ignored: put the team's addresses here
+terraform init
+terraform plan
+terraform apply
+terraform output -raw backend_hcl > ../backend.hcl   # git-ignored, used by the other roots
+```
+
+On Windows PowerShell 5.1, `>` writes UTF-16, which Terraform cannot read: use
+`terraform output -raw backend_hcl | Out-File -Encoding ascii ..\backend.hcl`.
+
+The state of this root stays local (`terraform.tfstate`, git-ignored): keep it safe. To move it into
+the bucket afterwards, add `backend "s3" { key = "bootstrap/terraform.tfstate" }` to `versions.tf`
+and run `terraform init -backend-config=../backend.hcl -migrate-state`.
+
+Never run `terraform destroy` here while other roots keep their state in the bucket.
+
+## Test
+
+- A2-1: with `monthly_budget_usd = 1`, the alert e-mail arrives (AWS evaluates budgets a few times a
+  day). Set the real amount back afterwards.
+- A2-2: the bucket holds `network/terraform.tfstate` once the network root is applied. While a
+  `terraform apply` waits for its confirmation in one terminal, a `terraform plan` of the same root in
+  another terminal fails with "Error acquiring the state lock".

@@ -5,3 +5,5 @@
 !example.tfvars
 crash.log
 .terraform.lock.hcl.bak
+# shared backend settings, written from the bootstrap outputs (account-specific)
+backend.hcl

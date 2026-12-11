@@ -11,7 +11,17 @@ Created for jury sessions and destroyed afterwards to control cost.
 
 ## Layout
 Each folder is one Terraform root. See its README for scope and linked Jira tickets.
-Order of creation: bootstrap, network, platform, data, edge, security, wazuh.
+Order of creation: bootstrap (budget alerts first, then the state bucket), network, platform, data,
+edge, security, wazuh. Everything but bootstrap is destroyed after each session.
+The other roots share the backend settings in `backend.hcl` (git-ignored), written from the
+bootstrap outputs: `terraform init -backend-config=../backend.hcl` (see `backend.hcl.example`).
+
+## Account
+The Tiko project account uses the new AWS experience on the Free Plan: its Region is assigned by
+AWS from the contact country (eu-north-1 for a Moroccan address: confirm in AWS Settings > Project >
+Overview > Region) and cannot be changed; GuardDuty is not available; the 100 USD of
+credits are shared with another project and the Free Plan ends when they run out.
+Details in `docs/aws-setup.md`.
 
 ## Open decisions (see the team guide)
-Region, domain name, Cosign mode, node sizing, Wazuh sizing.
+Domain name, Cosign mode, node sizing, Wazuh sizing.
