@@ -1,0 +1,70 @@
+# Story CYBER-633 - owner: Hiba
+# Alerts on the health of the detection pipeline itself (not on Falco events: those go to Discord).
+# Picked up by kube-prometheus-stack (ruleSelectorNilUsesHelmValues: false). Alertmanager routes them to its
+# "null" receiver until real receivers are configured (CYBER-632).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: falco
+  labels:
+    app.kubernetes.io/part-of: tiko
+spec:
+  groups:
+    - name: falco.rules
+      rules:
+        # A node without a ready Falco pod is not monitored at all.
+        # kube-state-metrics series; also fires if the DaemonSet disappeared.
+        - alert: FalcoNotRunningOnNode
+          expr: |
+            (
+              kube_daemonset_status_desired_number_scheduled{namespace="falco", daemonset="falco"}
+              - kube_daemonset_status_number_ready{namespace="falco", daemonset="falco"}
+            ) > 0
+            or absent(kube_daemonset_status_number_ready{namespace="falco", daemonset="falco"})
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: Falco is not running on every node
+            description: >-
+              {{ $value }} node(s) have no ready Falco pod for 10 minutes (or the DaemonSet is missing).
+              Runtime threats on those nodes are not detected. Check: kubectl -n falco get pods -o wide
+        # Falco loses kernel events when its ring buffer is full: detection has holes.
+        - alert: FalcoDroppingEvents
+          expr: |
+            sum by (node) (rate(falcosecurity_scap_n_drops_total{namespace="falco"}[10m]))
+              / sum by (node) (rate(falcosecurity_scap_n_evts_total{namespace="falco"}[10m]))
+              > 0.01
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: Falco drops more than 1 % of system call events
+            description: >-
+              Falco on node {{ $labels.node }} dropped {{ $value | humanizePercentage }} of its events for 15 minutes.
+              Raise driver.modernEbpf.bufSizePreset or the CPU of the Falco pod.
+        # Falcosidekick cannot deliver alerts (Discord webhook revoked, rate limited, no egress...).
+        - alert: FalcosidekickOutputErrors
+          expr: |
+            sum by (destination) (
+              rate(falcosecurity_falcosidekick_outputs_total{namespace="falco", status="error"}[5m])
+            ) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Falcosidekick fails to send alerts to {{ $labels.destination }}
+            description: >-
+              Falcosidekick output {{ $labels.destination }} returns errors for 5 minutes: Falco alerts are lost.
+              Check the webhook in the falcosidekick-discord Secret and the pod logs.
+        # No Falcosidekick at all: Falco events have nowhere to go.
+        - alert: FalcosidekickDown
+          expr: |
+            sum(up{namespace="falco", job="falco-falcosidekick"}) == 0
+            or absent(up{namespace="falco", job="falco-falcosidekick"})
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: Falcosidekick is down
+            description: No Falcosidekick target is up for 10 minutes. Falco alerts do not reach Discord.

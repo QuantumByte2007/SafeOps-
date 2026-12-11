@@ -1,0 +1,28 @@
+# Story CYBER-633 - owner: Hiba
+# Scrapes Falco (one pod per node) on the Service "falco-metrics" rendered by the chart (metrics.enabled: true),
+# port "metrics" 8765, path /metrics.
+# No special label needed: kube-prometheus-stack in this repo selects every ServiceMonitor of every namespace
+# (infra/gitops/observability/values/kube-prometheus-stack.yaml: serviceMonitorSelectorNilUsesHelmValues: false).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: falco
+  labels:
+    app.kubernetes.io/part-of: tiko
+spec:
+  namespaceSelector:
+    matchNames:
+      - falco
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: falco
+      type: falco-metrics
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s
+      # Keep the node name on every series: "which node is blind" is the main question.
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: node

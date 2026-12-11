@@ -1,0 +1,42 @@
+# Story CYBER-633 - owner: Hiba
+# Argo CD Application: ServiceMonitors (Falco, Falcosidekick) and the Falco alert rules for Prometheus.
+# Wave 2: after kube-prometheus-stack (wave 0) installed the ServiceMonitor / PrometheusRule CRDs.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: falco-config
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  # REPLACE_ME: switch to a dedicated "security" AppProject once infra/gitops/platform defines it.
+  project: default
+  source:
+    repoURL: https://github.com/QuantumByte2007/SafeOps-.git
+    # HEAD = the default branch of the repository. REPLACE_ME if the team deploys from another branch.
+    targetRevision: HEAD
+    path: infra/gitops/security/falco/manifests/config
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: falco
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # ServiceMonitor / PrometheusRule CRDs come from kube-prometheus-stack (wave 0).
+      - SkipDryRunOnMissingResource=true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/warn: baseline
+        pod-security.kubernetes.io/audit: baseline
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
