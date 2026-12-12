@@ -79,6 +79,7 @@ case $action in
     if [ "$1" = rm ]; then echo "forget $root $2" >>"$TEST_DIR/calls"; exit; fi
     if [ -f "$state" ]; then echo "some.resource"; fi
     if [ -f "$state" ] && [ "$root" = edge ]; then echo "helm_release.controller"; fi
+    if [ -f "$state" ] && [ "$root" = gitops ]; then echo "helm_release.argocd"; fi
     exit ;;
   output) if [ "$2" = node_security_group_id ]; then echo sg-nodes; else echo tiko; fi; exit ;;
 esac
@@ -97,9 +98,9 @@ case "$action $root" in
   "apply data")
     [ -f "$state" ] || aws rds create-db-instance --db-instance-identifier tiko --engine postgres \
       --db-instance-class db.t4g.micro --allocated-storage 20 --master-username a --master-user-password 12345678 >"$state" ;;
-  "apply edge") touch "$state" ;;
-  "destroy edge")
-    # what Kubernetes created must already be gone, as well as what only the controller of this root can delete
+  "apply edge" | "apply gitops") touch "$state" ;;
+  "destroy gitops")
+    # what Kubernetes created must already be gone, as well as what only Argo CD or the controller of edge can delete
     KUBECONFIG=$K3S_CONFIG "$REAL_KUBECTL" get services,ingress,pvc,pv,applications.argoproj.io,targetgroupbindings.elbv2.k8s.aws \
       -A --no-headers 2>&1 |
       grep -E 'LoadBalancer|ingress|pvc-|applications.argoproj.io/|targetgroupbinding' >"$TEST_DIR/left-in-cluster" || true ;;
@@ -163,8 +164,8 @@ check "check passes on an empty account" 0 "$code"
 echo "---- up"
 run up --yes
 check "up succeeds" 0 "$code"
-check "everything is downloaded first" "init init init init apply apply apply" "$(awk '{printf "%s%s", sep, $1; sep=" "}' "$tmp/calls")"
-check "creation order" "network platform data" "$(calls apply)"
+check "everything is downloaded first" "init init init init init apply apply apply apply" "$(awk '{printf "%s%s", sep, $1; sep=" "}' "$tmp/calls")"
+check "creation order" "network platform data gitops" "$(calls apply)"
 contains "no certificate: edge is left out" "edge skipped: the certificate of maw3id.lat is not issued yet" "$tmp/out"
 contains "data receives the cluster" "-var eks_cluster_name=tiko -var eks_node_security_group_id=sg-nodes" "$tmp/calls"
 check "setup job done" 1 "$(k -n db-setup get job db-setup -o jsonpath='{.status.succeeded}')"
@@ -172,7 +173,7 @@ key=$(native "$tmp/key.pem") cert=$(native "$tmp/cert.pem")
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=maw3id.lat" -keyout "$key" -out "$cert" 2>/dev/null
 "$REAL_AWS" acm import-certificate --certificate "fileb://$cert" --private-key "fileb://$key" >/dev/null
 run up --yes
-check "up can be run again, with edge last" "0 network platform data edge" "$code $(calls apply)"
+check "up can be run again, with edge before Argo CD" "0 network platform data edge gitops" "$code $(calls apply)"
 run check
 check "check fails during a session" 1 "$code"
 contains "check sees the cluster" "BILLED  EKS clusters: tiko" "$tmp/out"
@@ -260,7 +261,7 @@ FAIL_KUBECTL="delete ingress*" run down --yes
 check "cleanup error: nothing is destroyed" "1 " "$code $(calls destroy)"
 contains "cleanup error: the cost is recalled" "still billed" "$tmp/out"
 FAIL_TERRAFORM="destroy platform" run down --yes
-check "destroy error: the network is kept" "1 edge data platform" "$code $(calls destroy)"
+check "destroy error: the network is kept" "1 gitops edge data platform" "$code $(calls destroy)"
 check "nothing left in the cluster before the first destroy" "" "$(cat "$tmp/left-in-cluster")"
 run down --yes
 check "down finishes the work" "0 platform network" "$code $(calls destroy)"
@@ -270,8 +271,9 @@ run down --yes
 check "down can be run again" "0 " "$code $(calls destroy)"
 run up --yes
 SKIP_KUBERNETES=1 run down --yes
-check "unreachable cluster: everything is still destroyed" "0 edge data platform network" "$code $(calls destroy)"
+check "unreachable cluster: everything is still destroyed" "0 gitops edge data platform network" "$code $(calls destroy)"
 contains "unreachable cluster: its controller is forgotten first" "forget edge helm_release.controller" "$tmp/calls"
+contains "unreachable cluster: Argo CD is forgotten first" "forget gitops helm_release.argocd" "$tmp/calls"
 
 if [ "$failures" -gt 0 ]; then echo "$failures check(s) failed"; exit 1; fi
 echo "All checks passed"

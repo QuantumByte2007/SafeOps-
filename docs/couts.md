@@ -72,7 +72,7 @@ Avec `make` (Linux, macOS) : `make -C infra/terraform up`, `check` ou `down`.
 
 | Commande | Ce qu'elle fait |
 |---|---|
-| `up` | crée le réseau, EKS et ECR, puis la base, lance le job qui crée les bases des services, puis ajoute l'entrée publique HTTPS si le certificat est prêt |
+| `up` | crée le réseau, EKS et ECR, puis la base, lance le job qui crée les bases des services, ajoute l'entrée publique HTTPS si le certificat est prêt, puis installe Argo CD |
 | `check` | liste ce qui est facturé en ce moment, sans rien modifier ; échoue s'il reste quelque chose |
 | `down` | supprime les applications Argo CD, les load balancers et les volumes, détruit la base, EKS et le réseau, puis lance `check` |
 

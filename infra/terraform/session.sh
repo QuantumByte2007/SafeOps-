@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Creates and destroys the billed part of the environment (A2-9, CYBER-624). See docs/couts.md.
-#   bash infra/terraform/session.sh up      network, EKS and ECR, database, public HTTPS address
+#   bash infra/terraform/session.sh up      network, EKS and ECR, database, public HTTPS address, Argo CD
 #   bash infra/terraform/session.sh down    everything but bootstrap, then `check`
 #   bash infra/terraform/session.sh check   what is billed right now (read-only)
 # `up` and `down` ask for a confirmation; --yes skips it.
@@ -12,7 +12,7 @@ cd "$(dirname "$0")"
 project=tiko
 region=eu-north-1
 roots=(network platform data edge gitops) # creation order, destroyed in reverse
-domain=maw3id.lat                  # same as edge/variables.tf
+domain=maw3id.lat                         # same as edge/variables.tf
 setup_job=../gitops/platform/db-setup
 log_group=/aws/eks/$project/cluster
 
@@ -161,10 +161,13 @@ down() {
 
   if [ "${SKIP_KUBERNETES:-0}" = 1 ]; then
     step "Kubernetes cleanup skipped: check the load balancers and the volumes at the end"
-    # goes away with the cluster, which Terraform may not reach
-    if [[ "$(terraform -chdir=edge state list)" == *helm_release.controller* ]]; then
-      terraform -chdir=edge state rm helm_release.controller
-    fi
+    # these go away with the cluster, which Terraform may not reach
+    local release
+    for release in edge/helm_release.controller gitops/helm_release.argocd; do
+      if [[ "$(terraform -chdir="${release%%/*}" state list)" == *"${release#*/}"* ]]; then
+        terraform -chdir="${release%%/*}" state rm "${release#*/}"
+      fi
+    done
   elif [ "$(awstext eks list-clusters --query "contains(clusters, '$project')")" = True ]; then
     step "load balancers and volumes created by Kubernetes"
     # not `clean_cluster || ...`: bash would then ignore the errors inside the function
