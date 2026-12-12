@@ -1,0 +1,95 @@
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: tiko
+
+resources:
+  - ../../base
+  - external-secret.yaml
+  - ingress-alb.yaml
+  - network-policies-aws.yaml
+
+patches:
+  - path: configmap-prod.yaml
+    target:
+      version: v1
+      kind: ConfigMap
+      name: tiko-config
+
+  - path: patches/queue-prod.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: queue-service
+
+  - path: patches/appointment-prod.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: appointment-service
+
+  - path: patches/organization-prod.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: organization-service
+
+  - path: patches/keycloak-prod.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: keycloak
+
+  - path: patches/notification-prod.yaml
+    target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: notification-service
+
+# Production images in Amazon ECR.
+# Replace ACCOUNT_ID, REGION and image tags with the actual values.
+images:
+  - name: tiko/api-gateway
+    newName: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/tiko/api-gateway
+    newTag: REPLACE_WITH_GIT_SHA
+
+  - name: tiko/appointment-service
+    newName: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/tiko/appointment-service
+    newTag: REPLACE_WITH_GIT_SHA
+
+  - name: tiko/organization-service
+    newName: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/tiko/organization-service
+    newTag: REPLACE_WITH_GIT_SHA
+
+  - name: tiko/queue-service
+    newName: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/tiko/queue-service
+    newTag: REPLACE_WITH_GIT_SHA
+
+  - name: tiko/ticket-service
+    newName: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/tiko/ticket-service
+    newTag: REPLACE_WITH_GIT_SHA
+
+  - name: tiko/user-service
+    newName: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/tiko/user-service
+    newTag: REPLACE_WITH_GIT_SHA
+
+  - name: tiko/estimation-service
+    newName: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/tiko/estimation-service
+    newTag: REPLACE_WITH_GIT_SHA
+
+  - name: tiko/notification-service
+    newName: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/tiko/notification-service
+    newTag: REPLACE_WITH_GIT_SHA
+
+  - name: tiko/onboarding-service
+    newName: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/tiko/onboarding-service
+    newTag: REPLACE_WITH_GIT_SHA
+
+  - name: tiko/frontend
+    newName: ACCOUNT_ID.dkr.ecr.REGION.amazonaws.com/tiko/frontend
+    newTag: REPLACE_WITH_GIT_SHA

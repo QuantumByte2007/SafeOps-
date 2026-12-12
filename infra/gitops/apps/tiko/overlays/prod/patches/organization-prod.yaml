@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: organization-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: organization-service
+          env:
+            # RDS
+            - name: SPRING_DATASOURCE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: tiko-config
+                  key: PLATFORM_JDBC_URL
+
+            # Real email delivery through SES
+            - name: PLATFORM_EMAIL_SIMULATED
+              value: "false"
