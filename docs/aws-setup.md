@@ -63,4 +63,5 @@ Ces ressources de `bootstrap` restent quand l'environnement est détruit (A2-9) 
 |---|---|---|
 | Bucket S3 de l'état Terraform | il contient l'état de toutes les autres racines | stockage de quelques Ko |
 | Clé KMS de l'état | elle chiffre ce bucket | facturée au mois |
+| Zone DNS Route 53 (si `domain_name` est renseigné) | recréée, elle changerait de serveurs de noms et casserait la délégation chez le registraire | 0,50 USD par mois |
 | Budget `tiko-monthly` | il doit surveiller toutes les sessions | gratuit (budget sans action automatique) |

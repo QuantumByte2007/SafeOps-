@@ -23,3 +23,8 @@ output "budget_name" {
   description = "Name of the monthly budget (Billing and Cost Management > Budgets)"
   value       = aws_budgets_budget.monthly.name
 }
+
+output "domain_name_servers" {
+  description = "The 4 name servers to enter at the registrar (custom DNS); empty without domain_name"
+  value       = try(aws_route53_zone.main[0].name_servers, [])
+}

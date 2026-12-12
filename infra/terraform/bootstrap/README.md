@@ -3,7 +3,7 @@
 Budget alerts, remote state (S3 + locking) and the GitHub OIDC role. Created first, by hand once,
 then managed by Terraform. Never destroyed with the rest of the environment.
 
-Jira: CYBER-624, A2-1, A2-2, A2-4
+Jira: CYBER-624, CYBER-623 (DNS zone), A2-1, A2-2, A2-4
 
 Status: budget alerts (A2-1) and remote state (A2-2) written, not applied yet. GitHub OIDC role (A2-4)
 not started: the project account shows no "Identity providers" page, so creating an OIDC provider
@@ -18,9 +18,11 @@ must be checked first.
 - S3 bucket `tiko-tfstate-<account-id>`: versioned, encrypted with its own KMS key, public access
   blocked, TLS only, old state versions deleted after 90 days. Bucket and key have `prevent_destroy`.
 - KMS key `alias/tiko-tfstate`, with yearly rotation.
+- Route 53 public zone, only when `domain_name` is set. It stays here because a recreated zone gets new
+  name servers, which would break the delegation at the registrar. `prevent_destroy` is on.
 - No DynamoDB table: the other roots lock with `use_lockfile = true` (Terraform 1.10+).
 
-Cost: the KMS key is billed monthly; the budget and the S3 storage of the state are negligible.
+Cost: the KMS key and the DNS zone (0.50 USD) are billed monthly; the budget and the S3 storage of the state are negligible.
 See `docs/aws-setup.md` (region, access, budget, tags, permanent resources).
 
 ## Run it (once)
@@ -45,6 +47,12 @@ the bucket afterwards, add `backend "s3" { key = "bootstrap/terraform.tfstate" }
 and run `terraform init -backend-config=../backend.hcl -migrate-state`.
 
 Never run `terraform destroy` here while other roots keep their state in the bucket.
+
+## Domain
+
+Once the domain is bought, set `domain_name` in `terraform.tfvars` and apply again. Copy the 4 servers of
+`terraform output domain_name_servers` to the registrar (custom name servers), then check with
+`nslookup -type=NS <domain>`.
 
 ## Test
 

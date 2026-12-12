@@ -48,3 +48,14 @@ variable "budget_alert_thresholds" {
   type        = list(number)
   default     = [50, 80, 100]
 }
+
+variable "domain_name" {
+  description = "Domain bought at the registrar, without www (example: maw3id.lat). Empty: no DNS zone is created."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.domain_name == "" || can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.domain_name))
+    error_message = "domain_name must be a lowercase domain such as maw3id.lat, without https:// or a final dot."
+  }
+}
