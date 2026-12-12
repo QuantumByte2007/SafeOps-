@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 
 project=tiko
 region=eu-north-1
-roots=(network platform data) # creation order, destroyed in reverse
+roots=(network platform gitops data) # creation order, destroyed in reverse
 setup_job=../gitops/platform/db-setup
 log_group=/aws/eks/$project/cluster
 
@@ -80,7 +80,8 @@ up() {
   terraform -chdir=platform apply -input=false -auto-approve
   use_cluster
   kubectl wait --for=condition=Ready nodes --all --timeout=5m
-
+  step "gitops: install Argo CD"
+  terraform -chdir=gitops apply -input=false -auto-approve
   step "data: RDS, about 10 minutes"
   local cluster nodes_sg
   cluster=$(terraform -chdir=platform output -raw cluster_name)
