@@ -1,13 +1,12 @@
 # bootstrap
 
-Budget alerts, remote state (S3 + locking) and the GitHub OIDC role. Created first, by hand once,
+Budget alerts, remote state (S3 + locking) and the rights of the CI. Created first, by hand once,
 then managed by Terraform. Never destroyed with the rest of the environment.
 
 Jira: CYBER-624, CYBER-623 (DNS zone), A2-1, A2-2, A2-4
 
-Status: budget alerts (A2-1) and remote state (A2-2) written, not applied yet. GitHub OIDC role (A2-4)
-not started: the project account shows no "Identity providers" page, so creating an OIDC provider
-must be checked first.
+Status: applied on 2026-12-12. Rights of the CI (A2-4): an IAM user with an access key instead of the OIDC role,
+because the project account has no "Identity providers" page.
 
 ## What it creates
 
@@ -20,6 +19,9 @@ must be checked first.
 - KMS key `alias/tiko-tfstate`, with yearly rotation.
 - Route 53 public zone, only when `domain_name` is set. It stays here because a recreated zone gets new
   name servers, which would break the delegation at the registrar. `prevent_destroy` is on.
+- Policy `tiko-ecr-push`, attached to the existing IAM user of GitHub Actions (`ci_user_name`): push images to
+  the `tiko/*` repositories, nothing else. The user and its key are not managed here, so that the key is never in
+  the state. See `docs/aws-setup.md`.
 - No DynamoDB table: the other roots lock with `use_lockfile = true` (Terraform 1.10+).
 
 Cost: the KMS key and the DNS zone (0.50 USD) are billed monthly; the budget and the S3 storage of the state are negligible.
@@ -58,6 +60,8 @@ Once the domain is bought, set `domain_name` in `terraform.tfvars` and apply aga
 
 - A2-1: with `monthly_budget_usd = 1`, the alert e-mail arrives (AWS evaluates budgets a few times a
   day). Set the real amount back afterwards.
+- A2-4: `terraform test`, without AWS account. On AWS: the CI pushes an image to `tiko/api-gateway`, and
+  `aws eks list-clusters` with the same key is refused.
 - A2-2: the bucket holds `network/terraform.tfstate` once the network root is applied. While a
   `terraform apply` waits for its confirmation in one terminal, a `terraform plan` of the same root in
   another terminal fails with "Error acquiring the state lock".

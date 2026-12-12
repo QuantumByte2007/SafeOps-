@@ -29,6 +29,20 @@ Toutes les racines Terraform l'utilisent par défaut (variable `region`).
 - Accès en ligne de commande : `aws login` (AWS CLI 2.32 ou plus), sans clé d'accès. Les utilisateurs
   IAM ne servent qu'à l'accès programmatique.
 
+## Accès de la CI (A2-4)
+
+Jira prévoit un rôle OIDC sans clé stockée. Le compte n'a pas la page « Identity providers » : GitHub Actions utilise
+donc l'utilisateur IAM `github-actions-terraform` avec une clé d'accès. C'est un écart de sécurité à citer dans le
+rapport : une clé longue durée reste valable tant qu'on ne la supprime pas.
+
+- **Droits nécessaires :** envoyer des images dans les dépôts ECR `tiko/*`, rien d'autre. C'est la politique
+  `tiko-ecr-push`, créée par `infra/terraform/bootstrap/ci.tf`.
+- **Clé :** créée à la main et collée directement dans les secrets du dépôt GitHub (`AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`). Jamais dans un fichier, un message ou l'état Terraform.
+- **Région :** `eu-north-1` dans le workflow. Le compte refuse les autres régions, même avec les bons droits.
+- **Rotation :** au moins à la fin de chaque sprint, et tout de suite en cas de doute. Créer la nouvelle clé, mettre à
+  jour les deux secrets GitHub, vérifier un workflow, puis désactiver et supprimer l'ancienne.
+
 ## Budget
 
 - Budget mensuel `tiko-monthly`, créé par Terraform dans `infra/terraform/bootstrap` avant toute autre
