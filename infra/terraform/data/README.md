@@ -41,7 +41,9 @@ After the network and platform roots:
 ```sh
 cd infra/terraform/data
 terraform init -backend-config=../backend.hcl
-terraform apply -var eks_cluster_name=<cluster> -var eks_node_security_group_id=<sg-id>
+terraform apply \
+  -var eks_cluster_name="$(terraform -chdir=../platform output -raw cluster_name)" \
+  -var eks_node_security_group_id="$(terraform -chdir=../platform output -raw node_security_group_id)"
 kubectl apply -k ../../gitops/platform/db-setup
 kubectl -n db-setup wait --for=condition=complete job/db-setup --timeout=10m
 ```

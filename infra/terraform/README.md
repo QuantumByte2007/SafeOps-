@@ -24,4 +24,4 @@ credits are shared with another project and the Free Plan ends when they run out
 Details in `docs/aws-setup.md`.
 
 ## Open decisions (see the team guide)
-Domain name, Cosign mode, node sizing, Wazuh sizing.
+Cosign mode, Wazuh sizing.
