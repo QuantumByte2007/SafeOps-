@@ -3,10 +3,11 @@
 Budget alerts, remote state (S3 + locking) and the rights of the CI. Created first, by hand once,
 then managed by Terraform. Never destroyed with the rest of the environment.
 
-Jira: CYBER-624, CYBER-623 (DNS zone), A2-1, A2-2, A2-4
+Jira: CYBER-624, CYBER-623 (DNS zone and certificate), A2-1, A2-2, A2-4
 
 Status: applied on 2026-12-12. Rights of the CI (A2-4): an IAM user with an access key instead of the OIDC role,
-because the project account has no "Identity providers" page.
+because the project account has no "Identity providers" page. DNS zone and certificate: not created yet, the domain is
+not bought.
 
 ## What it creates
 
@@ -19,6 +20,8 @@ because the project account has no "Identity providers" page.
 - KMS key `alias/tiko-tfstate`, with yearly rotation.
 - Route 53 public zone, only when `domain_name` is set. It stays here because a recreated zone gets new
   name servers, which would break the delegation at the registrar. `prevent_destroy` is on.
+- With the zone, the free public certificate of the domain and of `*.<domain>` (ACM), and its validation record. Issued
+  once here, so that a session never waits for the DNS.
 - Policy `tiko-ecr-push`, attached to the existing IAM user of GitHub Actions (`ci_user_name`): push images to
   the `tiko/*` repositories, nothing else. The user and its key are not managed here, so that the key is never in
   the state. See `docs/aws-setup.md`.
@@ -56,11 +59,18 @@ Once the domain is bought, set `domain_name` in `terraform.tfvars` and apply aga
 `terraform output domain_name_servers` to the registrar (custom name servers), then check with
 `nslookup -type=NS <domain>`.
 
+AWS issues the certificate by itself once these servers are active. It must happen within 72 hours, otherwise the request
+fails and must be made again (`terraform apply -replace='aws_acm_certificate.main[0]'`). To check:
+
+```sh
+aws acm list-certificates --query 'CertificateSummaryList[].[DomainName,Status]' --output text
+```
+
 ## Test
 
 - A2-1: with `monthly_budget_usd = 1`, the alert e-mail arrives (AWS evaluates budgets a few times a
   day). Set the real amount back afterwards.
-- A2-4: `terraform test`, without AWS account. On AWS: the CI pushes an image to `tiko/api-gateway`, and
+- CYBER-623, A2-4: `terraform test`, without AWS account. On AWS: the CI pushes an image to `tiko/api-gateway`, and
   `aws eks list-clusters` with the same key is refused.
 - A2-2: the bucket holds `network/terraform.tfstate` once the network root is applied. While a
   `terraform apply` waits for its confirmation in one terminal, a `terraform plan` of the same root in

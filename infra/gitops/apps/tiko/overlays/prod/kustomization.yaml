@@ -6,7 +6,7 @@ namespace: tiko
 resources:
   - ../../base
   - external-secret.yaml
-  - ingress-alb.yaml
+  - target-group-bindings.yaml
   - network-policies-aws.yaml
 
 patches:

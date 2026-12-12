@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Creates and destroys the billed part of the environment (A2-9, CYBER-624). See docs/couts.md.
-#   bash infra/terraform/session.sh up      network, EKS and ECR, database
+#   bash infra/terraform/session.sh up      network, EKS and ECR, database, public HTTPS address
 #   bash infra/terraform/session.sh down    everything but bootstrap, then `check`
 #   bash infra/terraform/session.sh check   what is billed right now (read-only)
 # `up` and `down` ask for a confirmation; --yes skips it.
@@ -11,7 +11,8 @@ cd "$(dirname "$0")"
 
 project=tiko
 region=eu-north-1
-roots=(network platform data) # creation order, destroyed in reverse
+roots=(network platform data edge) # creation order, destroyed in reverse
+domain=maw3id.lat                  # same as edge/variables.tf
 setup_job=../gitops/platform/db-setup
 log_group=/aws/eks/$project/cluster
 
@@ -105,6 +106,13 @@ up() {
     die "the databases were not created. The environment is billed: fix and run up again, or run down"
   fi
 
+  if [ -n "$(awstext acm list-certificates --certificate-statuses ISSUED --query "CertificateSummaryList[?DomainName=='$domain'].DomainName")" ]; then
+    step "edge: HTTPS, WAF and DNS, about 5 minutes"
+    terraform -chdir=edge apply -input=false -auto-approve
+  else
+    step "edge skipped: the certificate of $domain is not issued yet (bootstrap/README.md, Domain). Run up again once it is"
+  fi
+
   step "ready. Connect with: $(terraform -chdir=platform output -raw kubeconfig_command)"
   echo "Billed until you run: bash infra/terraform/session.sh down"
 }
@@ -117,10 +125,11 @@ clean_cluster() {
   local kind namespace name
   use_cluster
 
-  # Argo CD first, otherwise it puts back what is deleted next
-  for kind in applicationsets applications; do
-    if [ -n "$(kubectl get crd "$kind.argoproj.io" --ignore-not-found -o name)" ]; then
-      kubectl delete "$kind.argoproj.io" --all -A --timeout=5m
+  # Argo CD first, otherwise it puts back what is deleted next. Then the bindings to the load balancer, while
+  # their controller still runs: without it they can never be deleted, nor their namespace.
+  for kind in applicationsets.argoproj.io applications.argoproj.io targetgroupbindings.elbv2.k8s.aws; do
+    if [ -n "$(kubectl get crd "$kind" --ignore-not-found -o name)" ]; then
+      kubectl delete "$kind" --all -A --timeout=5m
     fi
   done
 
@@ -148,6 +157,10 @@ down() {
 
   if [ "${SKIP_KUBERNETES:-0}" = 1 ]; then
     step "Kubernetes cleanup skipped: check the load balancers and the volumes at the end"
+    # goes away with the cluster, which Terraform may not reach
+    if [[ "$(terraform -chdir=edge state list)" == *helm_release.controller* ]]; then
+      terraform -chdir=edge state rm helm_release.controller
+    fi
   elif [ "$(awstext eks list-clusters --query "contains(clusters, '$project')")" = True ]; then
     step "load balancers and volumes created by Kubernetes"
     # not `clean_cluster || ...`: bash would then ignore the errors inside the function
@@ -198,6 +211,7 @@ check() {
   look "Elastic IPs" ec2 describe-addresses --query 'Addresses[].PublicIp'
   look "load balancers (ALB, NLB)" elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName'
   look "load balancers (classic)" elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName'
+  look "WAF" wafv2 list-web-acls --scope REGIONAL --query 'WebACLs[].Name'
   look "EBS volumes" ec2 describe-volumes --query 'Volumes[].VolumeId'
   look "EBS snapshots" ec2 describe-snapshots --owner-ids self --query 'Snapshots[].SnapshotId'
   look "RDS instances" rds describe-db-instances --query 'DBInstances[].DBInstanceIdentifier'

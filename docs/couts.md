@@ -21,26 +21,29 @@ en USD et hors taxes. Les crédits du Free Plan paient ces montants.
 | 3 clés KMS | 1 par mois | 0,004 |
 | Disque RDS, 20 Go gp3 | 0,12 par Go et par mois | 0,003 |
 | 5 secrets | 0,40 par mois | 0,003 |
-| **Total** | | **0,39** |
+| Load balancer public | 0,02394 par heure | 0,024 |
+| WAF et ses 6 règles | 5, plus 1 par règle, par mois | 0,015 |
+| 2 adresses IPv4 publiques du load balancer | 0,005 par heure | 0,010 |
+| **Total** | | **0,44** |
 
 | Durée, création et destruction comprises | Coût |
 |---|---|
-| 3 heures | 1,16 |
-| 8 heures | 3,10 |
-| 24 heures (oubli d'une journée) | 9,30 |
-| 30 jours (oubli complet) | 279 |
+| 3 heures | 1,31 |
+| 8 heures | 3,49 |
+| 24 heures (oubli d'une journée) | 10,48 |
+| 30 jours (oubli complet) | 314 |
 
 S'y ajoutent les coûts d'usage, faibles pour une démonstration : 0,046 par Go sortant par la NAT, 0,54 par Go de
-logs EKS, 0,10 par Go et par mois d'images ECR.
+logs EKS, 0,10 par Go et par mois d'images ECR, 0,60 par million de requêtes du WAF, 0,0076 par unité de capacité et
+par heure du load balancer. Sans certificat, `up` ne crée ni le load balancer ni le WAF : 0,39 par heure.
 
 Pas encore créés, à ajouter plus tard :
 
 | Ressource | Par heure |
 |---|---|
-| Load balancer public et ses 2 adresses IPv4, hors trafic et hors WAF | 0,034 |
 | Wazuh sur `m7i-flex.large` avec 50 Go de disque | 0,107 |
 
-`bootstrap` coûte environ 1 USD par mois (clé KMS), plus 0,50 avec la zone DNS.
+`bootstrap` coûte environ 1 USD par mois (clé KMS), plus 0,50 avec la zone DNS. Le certificat est gratuit.
 
 ## Avant la première session
 
@@ -69,7 +72,7 @@ Avec `make` (Linux, macOS) : `make -C infra/terraform up`, `check` ou `down`.
 
 | Commande | Ce qu'elle fait |
 |---|---|
-| `up` | crée le réseau, EKS et ECR, puis la base, et lance le job qui crée les bases des services |
+| `up` | crée le réseau, EKS et ECR, puis la base, lance le job qui crée les bases des services, puis ajoute l'entrée publique HTTPS si le certificat est prêt |
 | `check` | liste ce qui est facturé en ce moment, sans rien modifier ; échoue s'il reste quelque chose |
 | `down` | supprime les applications Argo CD, les load balancers et les volumes, détruit la base, EKS et le réseau, puis lance `check` |
 

@@ -26,8 +26,7 @@ Module `terraform-aws-modules/vpc/aws` plus a few resources:
   the private ones (discovery by the AWS Load Balancer Controller).
 - **Flow logs**: off by default (`enable_flow_logs`), CloudWatch Logs bills each GB ingested.
 
-The public load balancer is not created here: the AWS Load Balancer Controller creates it from the
-Ingress, with the annotation `alb.ingress.kubernetes.io/security-groups` set to the output
+The public load balancer is not created here but in the edge root, which uses the output
 `alb_security_group_id`.
 
 The NAT gateway and its public IPv4 address are billed by the hour: destroy this root after each
