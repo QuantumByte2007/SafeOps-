@@ -1,0 +1,116 @@
+# Story CYBER-633 - owner: Hiba
+# Tiko-specific Falco rules, rendered by the chart into the ConfigMap "falco-rules" and loaded from
+# /etc/falco/rules.d after the default rules (they reuse default macros: spawned_process, container,
+# shell_procs, open_write, open_read, outbound).
+# Every rule is limited to namespace "tiko" (k8s.ns.name, filled by the container plugin from the CRI labels),
+# so platform namespaces (kube-system, argocd, observability...) do not add noise here: they are covered by
+# the default rules. Priorities >= WARNING reach Discord (falcosidekick minimumpriority: warning).
+customRules:
+  tiko-rules.yaml: |-
+    - macro: tiko_namespace
+      condition: (k8s.ns.name = "tiko")
+
+    # Processes started by an image entrypoint script at container start (nginx docker-entrypoint.sh
+    # renders its config, Keycloak kc.sh...): the container's PID 1 itself, or a child / grandchild of a
+    # script with one of these names (a script's process name is its file name, cut to 15 characters).
+    # Do NOT use the default macro container_entrypoint here: it is also true for every "kubectl exec"
+    # (parent runc), which would hide the main case these rules are for.
+    - macro: tiko_container_startup
+      condition: >
+        (proc.vpid = 1
+         or proc.aname[1] in (docker-entrypoi, docker-entrypoint.sh, kc.sh)
+         or proc.aname[2] in (docker-entrypoi, docker-entrypoint.sh, kc.sh))
+
+    # 1. Shell in a Tiko container.
+    # The services are JVMs (and nginx for the frontend): none of them starts a shell at run time, and the
+    # Kubernetes probes are HTTP, not exec. A shell means "kubectl exec" or a remote code execution.
+    # Unlike the default "Terminal shell in container", this one also fires without a TTY (reverse shell).
+    - rule: Tiko shell spawned in container
+      desc: A shell started in a container of namespace tiko after the container started.
+      condition: >
+        spawned_process and container and tiko_namespace
+        and shell_procs
+        and not tiko_container_startup
+      output: >
+        Shell spawned in a Tiko container (user=%user.name cmdline=%proc.cmdline parent=%proc.pname
+        pod=%k8s.pod.name container=%container.name image=%container.image.repository tty=%proc.tty)
+      priority: WARNING
+      tags: [tiko, container, shell, mitre_execution, T1059]
+
+    # 2. Outbound connection to an unexpected destination.
+    # Allowed: private ranges (pods, Services, RDS, RabbitMQ, Keycloak, AWS VPC endpoints all resolve to
+    # VPC addresses) and the few public APIs the services call. Anything else may be exfiltration or a
+    # command-and-control channel. Keep the domain list in step with the egress NetworkPolicies.
+    - list: tiko_allowed_public_domains
+      # REPLACE_ME: add the AWS region endpoints really used without a VPC endpoint (SES SMTP, etc.).
+      items: [api.stripe.com, files.stripe.com, email-smtp.REPLACE_ME.amazonaws.com]
+
+    - rule: Tiko unexpected outbound connection
+      desc: A Tiko container connected to a public address that is not on the allow list.
+      condition: >
+        outbound and container and tiko_namespace
+        and not fd.snet in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
+        and not fd.sip.name in (tiko_allowed_public_domains)
+      output: >
+        Unexpected outbound connection from a Tiko container (connection=%fd.name ip=%fd.sip port=%fd.sport
+        proc=%proc.name cmdline=%proc.cmdline pod=%k8s.pod.name image=%container.image.repository)
+      priority: WARNING
+      tags: [tiko, network, mitre_command_and_control, mitre_exfiltration, TA0011]
+
+    # 3. Write below /etc or a binary directory.
+    # Tiko images are immutable: config comes from environment variables and mounted Secrets. Writing
+    # there at run time means tampering (persistence, backdoored binary). Startup scripts are excluded.
+    - macro: tiko_system_dirs
+      condition: >
+        (fd.name startswith /etc/
+         or fd.directory in (/bin, /sbin, /usr/bin, /usr/sbin, /usr/local/bin, /usr/local/sbin, /lib, /usr/lib))
+
+    - rule: Tiko write below etc or binary dir
+      desc: A process in a Tiko container opened a file for writing below /etc or a binary directory.
+      condition: >
+        open_write and container and tiko_namespace
+        and tiko_system_dirs
+        and not tiko_container_startup
+      output: >
+        File below /etc or a binary directory opened for writing in a Tiko container (file=%fd.name
+        proc=%proc.name cmdline=%proc.cmdline pod=%k8s.pod.name image=%container.image.repository)
+      priority: ERROR
+      tags: [tiko, filesystem, mitre_persistence, T1543]
+
+    # 4. Service account token read by an unexpected process.
+    # The Tiko services never call the Kubernetes API, so nothing should read the mounted token. A read
+    # is a typical first step after a compromise (privilege escalation through the API server).
+    # The list is empty on purpose; add a process name only for a service that really needs the API.
+    # Better still: automountServiceAccountToken: false on the Tiko pods (infra/gitops/apps).
+    - list: tiko_sa_token_readers
+      items: []
+
+    - rule: Tiko service account token read
+      desc: A process in a Tiko container read the Kubernetes service account token.
+      condition: >
+        open_read and container and tiko_namespace
+        and fd.name startswith /var/run/secrets/kubernetes.io/serviceaccount/
+        and not proc.name in (tiko_sa_token_readers)
+      output: >
+        Service account token read in a Tiko container (file=%fd.name proc=%proc.name cmdline=%proc.cmdline
+        pod=%k8s.pod.name image=%container.image.repository)
+      priority: WARNING
+      tags: [tiko, credentials, mitre_credential_access, T1528]
+
+    # 5. Package manager run in a running container.
+    # Images are built in CI (apk upgrade runs at build time, not at run time). A package manager in a
+    # running container means someone is installing tools (nmap, curl, a miner...).
+    - list: tiko_package_managers
+      items: [apk, apt, apt-get, dpkg, yum, dnf, microdnf, rpm, pip, pip3, npm, gem]
+
+    - rule: Tiko package manager in running container
+      desc: A package manager was started in a running Tiko container.
+      condition: >
+        spawned_process and container and tiko_namespace
+        and proc.name in (tiko_package_managers)
+        and not tiko_container_startup
+      output: >
+        Package manager run in a Tiko container (cmdline=%proc.cmdline parent=%proc.pname
+        pod=%k8s.pod.name image=%container.image.repository)
+      priority: ERROR
+      tags: [tiko, container, software_mgmt, mitre_persistence, T1072]

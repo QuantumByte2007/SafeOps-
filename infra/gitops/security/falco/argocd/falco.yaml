@@ -1,0 +1,50 @@
+# Story CYBER-633 - owner: Hiba
+# Argo CD Application: Helm chart falcosecurity/falco 9.2.2 (Falco 0.45.2, Falcosidekick 2.35.1), values from this repository.
+# Wave 2: after the Discord Secret (falco-secrets, wave 1) and the Prometheus Operator CRDs (kube-prometheus-stack, wave 0).
+# Sync waves order Applications only when they are managed by a parent app-of-apps (infra/gitops/platform).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: falco
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  # REPLACE_ME: switch to a dedicated "security" AppProject once infra/gitops/platform defines it.
+  project: default
+  sources:
+    - repoURL: https://falcosecurity.github.io/charts
+      chart: falco
+      targetRevision: 9.2.2
+      helm:
+        releaseName: falco
+        valueFiles:
+          - $values/infra/gitops/security/falco/values/falco-values.yaml
+          - $values/infra/gitops/security/falco/values/falco-tiko-rules.yaml
+    - repoURL: https://github.com/QuantumByte2007/SafeOps-.git
+      # HEAD = the default branch of the repository. REPLACE_ME if the team deploys from another branch.
+      targetRevision: HEAD
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: falco
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    managedNamespaceMetadata:
+      labels:
+        # Falco loads an eBPF probe and reads the host (hostPID, /proc, /sys/kernel): it needs "privileged".
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/warn: baseline
+        pod-security.kubernetes.io/audit: baseline
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

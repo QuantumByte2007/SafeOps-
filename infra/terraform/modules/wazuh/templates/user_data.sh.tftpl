@@ -1,0 +1,60 @@
+#!/bin/bash
+# Story CYBER-633 - owner: Hiba
+# User data of the Wazuh instance (Amazon Linux 2023), rendered by Terraform (templatefile).
+# Installs Wazuh ${wazuh_version} all-in-one (manager + indexer + dashboard) with the official installer,
+# turns on password-protected agent enrollment, then writes the generated passwords to Secrets Manager
+# and deletes them from the disk. Log: /var/log/wazuh-bootstrap.log (readable through SSM).
+# Shell variables are written $NAME (no braces) so that Terraform does not try to interpolate them.
+set -euo pipefail
+# Output to a root-only file, not to the console: the EC2 console output can be read through the API.
+touch /var/log/wazuh-bootstrap.log
+chmod 600 /var/log/wazuh-bootstrap.log
+exec >> /var/log/wazuh-bootstrap.log 2>&1
+umask 077
+
+REGION="${region}"
+WORKDIR=/root/wazuh-install
+mkdir -p $WORKDIR
+cd $WORKDIR
+
+# 1. Installer, pinned: the checksum and the version written inside the script must both match.
+curl -fsSL -o wazuh-install.sh "https://packages.wazuh.com/${wazuh_major}/wazuh-install.sh"
+echo "${install_script_sha256}  wazuh-install.sh" | sha256sum -c -
+grep -q 'readonly wazuh_version="${wazuh_version}"' wazuh-install.sh
+
+# 2. All-in-one install. Generates wazuh-install-files.tar (certificates and passwords) in $WORKDIR.
+# The installer prints the admin password at the end: mask it in the log.
+bash wazuh-install.sh --all-in-one | sed -E 's/(Password: ).*/\1<stored in Secrets Manager>/'
+
+# 3. Agents must give a password to enroll (port 1515). Random, stored only in Secrets Manager and authd.pass.
+ENROLL_PASSWORD=$(openssl rand -hex 24)
+printf '%s\n' "$ENROLL_PASSWORD" > /var/ossec/etc/authd.pass
+chown root:wazuh /var/ossec/etc/authd.pass
+chmod 640 /var/ossec/etc/authd.pass
+sed -i 's|<use_password>no</use_password>|<use_password>yes</use_password>|' /var/ossec/etc/ossec.conf
+grep -q '<use_password>yes</use_password>' /var/ossec/etc/ossec.conf
+systemctl restart wazuh-manager
+
+# 4. Passwords to Secrets Manager (write-only role, see iam.tf), then off the disk.
+tar -xf wazuh-install-files.tar -C $WORKDIR wazuh-install-files/wazuh-passwords.txt
+python3 - "$WORKDIR/wazuh-install-files/wazuh-passwords.txt" "$ENROLL_PASSWORD" "$WORKDIR" <<'PY'
+import json, sys
+passwords_file, enroll, workdir = sys.argv[1], sys.argv[2], sys.argv[3]
+with open(passwords_file, encoding="utf-8") as f:
+    content = f.read()
+with open(workdir + "/credentials.json", "w", encoding="utf-8") as f:
+    json.dump({"wazuh_passwords": content}, f)
+with open(workdir + "/enrollment.json", "w", encoding="utf-8") as f:
+    json.dump({"password": enroll}, f)
+PY
+aws secretsmanager put-secret-value --region "$REGION" \
+  --secret-id "${credentials_secret_arn}" --secret-string "file://$WORKDIR/credentials.json" > /dev/null
+aws secretsmanager put-secret-value --region "$REGION" \
+  --secret-id "${enrollment_secret_arn}" --secret-string "file://$WORKDIR/enrollment.json" > /dev/null
+shred -u $WORKDIR/credentials.json $WORKDIR/enrollment.json $WORKDIR/wazuh-install-files/wazuh-passwords.txt
+# Keep the tar for its certificates (needed to add nodes later), without the passwords file.
+tar --delete -f $WORKDIR/wazuh-install-files.tar wazuh-install-files/wazuh-passwords.txt
+chmod 600 $WORKDIR/wazuh-install-files.tar
+unset ENROLL_PASSWORD
+
+echo "Wazuh ${wazuh_version} installed; passwords stored in Secrets Manager."
