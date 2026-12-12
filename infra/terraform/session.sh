@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 
 project=tiko
 region=eu-north-1
-roots=(network platform data edge) # creation order, destroyed in reverse
+roots=(network platform data edge gitops) # creation order, destroyed in reverse
 domain=maw3id.lat                  # same as edge/variables.tf
 setup_job=../gitops/platform/db-setup
 log_group=/aws/eks/$project/cluster
@@ -112,6 +112,10 @@ up() {
   else
     step "edge skipped: the certificate of $domain is not issued yet (bootstrap/README.md, Domain). Run up again once it is"
   fi
+
+  # last: what Argo CD deploys needs the databases and the target groups
+  step "gitops: Argo CD"
+  terraform -chdir=gitops apply -input=false -auto-approve
 
   step "ready. Connect with: $(terraform -chdir=platform output -raw kubeconfig_command)"
   echo "Billed until you run: bash infra/terraform/session.sh down"
