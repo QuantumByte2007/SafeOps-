@@ -1,0 +1,126 @@
+# Queues, tickets, desks. Database tiko (QUEUE_DB_NAME), publishes changes to RabbitMQ.
+apiVersion: v1
+kind: Service
+metadata:
+  name: queue-service
+  labels:
+    app.kubernetes.io/name: queue-service
+spec:
+  selector:
+    app: queue-service
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+    # Actuator (health, /actuator/prometheus): scraped by the ServiceMonitors of infra/gitops/observability
+    - name: management
+      port: 9090
+      targetPort: management
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: queue-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: queue-service
+  template:
+    metadata:
+      labels:
+        app: queue-service
+        app.kubernetes.io/name: queue-service
+        role: business-service
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: queue-service
+          image: tiko/queue-service:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8081
+            - name: management
+              containerPort: 9090
+          env:
+            - name: TIKO_RESOURCE_POLICY_URL
+              value: http://organization-service:8085
+            - name: TIKO_QUEUE_REQUEUE_EXPIRED_ONCE
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_QUEUE_REQUEUE_EXPIRED_ONCE}}
+            - name: TIKO_QUEUE_WALK_IN_CAPACITY_RESERVE_PERCENT
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_QUEUE_WALK_IN_CAPACITY_RESERVE_PERCENT}}
+            - name: TIKO_ESTIMATION_URL
+              value: http://estimation-service:8086
+            - name: TIKO_NOTIFICATIONS_RABBIT_ENABLED
+              value: "true"
+            - name: SPRING_RABBITMQ_HOST
+              value: rabbitmq
+            - name: SPRING_RABBITMQ_USERNAME
+              value: tiko
+            - name: SPRING_RABBITMQ_PASSWORD
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: RABBITMQ_PASSWORD}}
+            - name: SPRING_RABBITMQ_PUBLISHER_CONFIRM_TYPE
+              value: correlated
+            - name: SPRING_RABBITMQ_PUBLISHER_RETURNS
+              value: "true"
+            - name: QUEUE_DB_NAME
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: QUEUE_DB_NAME}}
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://postgres:5432/$(QUEUE_DB_NAME)
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: QUEUE_DB_USER}}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: QUEUE_DB_PASSWORD}}
+            - name: TIKO_CONTEXT_KEY
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: TIKO_CONTEXT_KEY}}
+            - name: PLATFORM_SERVICE_URL
+              value: http://organization-service:8085
+            - name: OTEL_SDK_DISABLED
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: OTEL_SDK_DISABLED}}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: OTEL_EXPORTER_OTLP_ENDPOINT}}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 750m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: management
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 15
+            timeoutSeconds: 3
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Mi

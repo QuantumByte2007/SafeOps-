@@ -1,27 +1,18 @@
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: keycloak-data
-spec:
-  accessModes: ["ReadWriteOnce"]
-  resources:
-    requests:
-      storage: 1Gi
----
+# Keycloak 26 in production mode ("start"), its data in the keycloak database of PostgreSQL.
+# Plain HTTP behind the ingress, which terminates TLS in the cloud (KC_PROXY_HEADERS=xforwarded).
 apiVersion: v1
 kind: Service
 metadata:
   name: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
 spec:
   selector:
     app: keycloak
   ports:
     - name: http
       port: 8080
-      targetPort: 8080
-    - name: management
-      port: 9000
-      targetPort: 9000
+      targetPort: http
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -36,8 +27,10 @@ spec:
     metadata:
       labels:
         app: keycloak
+        app.kubernetes.io/name: keycloak
         role: identity
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -46,6 +39,7 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
+        # the root filesystem is read-only: the start-up build writes into a writable copy
         - name: prepare-quarkus-cache
           image: quay.io/keycloak/keycloak:26.7.5
           command: ["/bin/bash", "-ec", "cp -R /opt/keycloak/lib/quarkus/. /quarkus-cache/"]
@@ -67,7 +61,7 @@ spec:
       containers:
         - name: keycloak
           image: quay.io/keycloak/keycloak:26.7.5
-          args: ["start-dev"]
+          args: ["start"]
           ports:
             - name: http
               containerPort: 8080
@@ -75,31 +69,34 @@ spec:
               containerPort: 9000
           env:
             - name: KC_BOOTSTRAP_ADMIN_USERNAME
-              valueFrom:
-                secretKeyRef:
-                  name: tiko-secrets
-                  key: KC_ADMIN
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: KC_ADMIN}}
             - name: KC_BOOTSTRAP_ADMIN_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: tiko-secrets
-                  key: KC_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: KC_ADMIN_PASSWORD}}
+            - name: KC_DB
+              value: postgres
+            - name: KEYCLOAK_DB_NAME
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: KEYCLOAK_DB_NAME}}
+            - name: KC_DB_URL
+              value: jdbc:postgresql://postgres:5432/$(KEYCLOAK_DB_NAME)
+            - name: KC_DB_USERNAME
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: KEYCLOAK_DB_USER}}
+            - name: KC_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: KEYCLOAK_DB_PASSWORD}}
             - name: KC_HOSTNAME
-              valueFrom:
-                configMapKeyRef:
-                  name: tiko-config
-                  key: KC_HOSTNAME
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_AUTH_ORIGIN}}
             - name: KC_HOSTNAME_BACKCHANNEL_DYNAMIC
-              value: "true"
-            - name: KC_HEALTH_ENABLED
               value: "true"
             - name: KC_HTTP_ENABLED
               value: "true"
+            - name: KC_PROXY_HEADERS
+              value: xforwarded
+            - name: KC_HEALTH_ENABLED
+              value: "true"
           volumeMounts:
-            - name: data
-              mountPath: /opt/keycloak/data
             - name: quarkus-cache
               mountPath: /opt/keycloak/lib/quarkus
+            - name: data
+              mountPath: /opt/keycloak/data
             - name: tmp
               mountPath: /tmp
           securityContext:
@@ -130,15 +127,15 @@ spec:
             httpGet:
               path: /health/live
               port: management
-            initialDelaySeconds: 45
             periodSeconds: 15
             timeoutSeconds: 5
       volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: keycloak-data
         - name: quarkus-cache
           emptyDir: {}
+        # nothing durable: realms, users and sessions are in PostgreSQL
+        - name: data
+          emptyDir:
+            sizeLimit: 256Mi
         - name: tmp
           emptyDir:
             medium: Memory

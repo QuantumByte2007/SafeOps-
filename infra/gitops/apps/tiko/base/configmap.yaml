@@ -1,0 +1,48 @@
+# Non-secret settings, the same names as in docker-compose.yml / .env.example.
+# Local cluster defaults: the portal on tiko.local, each organization on <handle>.tiko.local,
+# Keycloak on auth.tiko.local ("auth" is a reserved organization handle). Plain HTTP.
+# In the cloud: https origins, TIKO_TENANT_SCHEME=https, PLATFORM_PAYMENTS_PROVIDER=stripe, SMTP to SES.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tiko-config
+data:
+  # addresses, as the browser sees them
+  TIKO_PORTAL_HOST: tiko.local
+  TIKO_PORTAL_ORIGIN: http://tiko.local
+  TIKO_FRONTEND_ORIGINS: http://tiko.local
+  TIKO_TENANT_DOMAIN: tiko.local
+  TIKO_TENANT_SCHEME: http
+  TIKO_TENANT_PORT: ""
+  TIKO_TENANT_EDGE_URL: ""
+  TIKO_AUTH_ORIGIN: http://auth.tiko.local
+  PROVIDER_JWT_ISSUER: http://auth.tiko.local/realms/tiko
+
+  # databases (queue-service's database is named tiko)
+  QUEUE_DB_NAME: tiko
+  APPOINTMENTS_DB_NAME: appointments
+  PLATFORM_DB_NAME: platform
+  KEYCLOAK_DB_NAME: keycloak
+
+  # mail: the in-cluster Mailpit keeps every message and relays none
+  TIKO_SMTP_HOST: mailpit
+  TIKO_SMTP_PORT: "1025"
+  TIKO_SMTP_AUTH: "false"
+  TIKO_SMTP_STARTTLS: "false"
+  TIKO_MAIL_FROM: no-reply@tiko.local
+
+  # payments: auto = Stripe test mode when STRIPE_SECRET_KEY is set, otherwise the fake provider.
+  # Set "stripe" wherever the fake provider must never be used.
+  PLATFORM_PAYMENTS_PROVIDER: auto
+  # provisional TEST prices in centimes (plan prices are not decided), e.g. ESSENTIEL:19900,PRO:49900
+  PLATFORM_PROVISIONAL_PRICES: ""
+
+  # traces: the OpenTelemetry agent in each Java image is off by default. With the observability
+  # stack (infra/gitops/observability) set OTEL_SDK_DISABLED to "false".
+  OTEL_SDK_DISABLED: "true"
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy.observability.svc:4318
+
+  # application behaviour (compose defaults)
+  TIKO_ARRIVAL_LIFETIME_SECONDS: "90"
+  TIKO_QUEUE_REQUEUE_EXPIRED_ONCE: "false"
+  TIKO_QUEUE_WALK_IN_CAPACITY_RESERVE_PERCENT: "0"
