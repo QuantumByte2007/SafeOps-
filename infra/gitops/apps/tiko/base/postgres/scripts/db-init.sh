@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Kubernetes copy of db/init.sh, plus the keycloak database (compose keeps Keycloak's own store).
 set -Eeuo pipefail
 
 : "${POSTGRES_USER:?POSTGRES_USER must be configured}"
@@ -9,9 +10,12 @@ set -Eeuo pipefail
 : "${APPOINTMENTS_DB_NAME:?APPOINTMENTS_DB_NAME must be configured}"
 : "${APPOINTMENTS_DB_USER:?APPOINTMENTS_DB_USER must be configured}"
 : "${APPOINTMENTS_DB_PASSWORD:?APPOINTMENTS_DB_PASSWORD must be configured}"
-: "${PROFILES_DB_NAME:?PROFILES_DB_NAME must be configured}"
-: "${PROFILES_DB_USER:?PROFILES_DB_USER must be configured}"
-: "${PROFILES_DB_PASSWORD:?PROFILES_DB_PASSWORD must be configured}"
+: "${PLATFORM_DB_NAME:?PLATFORM_DB_NAME must be configured}"
+: "${PLATFORM_DB_USER:?PLATFORM_DB_USER must be configured}"
+: "${PLATFORM_DB_PASSWORD:?PLATFORM_DB_PASSWORD must be configured}"
+: "${KEYCLOAK_DB_NAME:?KEYCLOAK_DB_NAME must be configured}"
+: "${KEYCLOAK_DB_USER:?KEYCLOAK_DB_USER must be configured}"
+: "${KEYCLOAK_DB_PASSWORD:?KEYCLOAK_DB_PASSWORD must be configured}"
 
 create_service_database() {
   local db_name="$1"
@@ -43,4 +47,5 @@ SQL
 
 create_service_database "$QUEUE_DB_NAME" "$QUEUE_DB_USER" "$QUEUE_DB_PASSWORD"
 create_service_database "$APPOINTMENTS_DB_NAME" "$APPOINTMENTS_DB_USER" "$APPOINTMENTS_DB_PASSWORD"
-create_service_database "$PROFILES_DB_NAME" "$PROFILES_DB_USER" "$PROFILES_DB_PASSWORD"
+create_service_database "$PLATFORM_DB_NAME" "$PLATFORM_DB_USER" "$PLATFORM_DB_PASSWORD"
+create_service_database "$KEYCLOAK_DB_NAME" "$KEYCLOAK_DB_USER" "$KEYCLOAK_DB_PASSWORD"

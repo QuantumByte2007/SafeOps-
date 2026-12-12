@@ -1,0 +1,150 @@
+# Organizations, members, billing (Stripe), e-mails, and the Keycloak realm sync (redirect URIs
+# of every organization address). Database platform. Its admin client secret is PLATFORM_CLIENT_SECRET.
+# The only service allowed out of the cluster (Stripe, SMTP): see network-policies.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: organization-service
+  labels:
+    app.kubernetes.io/name: organization-service
+spec:
+  selector:
+    app: organization-service
+  ports:
+    - name: http
+      port: 8085
+      targetPort: http
+    # Actuator (health, /actuator/prometheus): scraped by the ServiceMonitors of infra/gitops/observability
+    - name: management
+      port: 9090
+      targetPort: management
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: organization-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: organization-service
+  template:
+    metadata:
+      labels:
+        app: organization-service
+        app.kubernetes.io/name: organization-service
+        role: business-service
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+        runAsGroup: 10002
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: organization-service
+          image: tiko/organization-service:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8085
+            - name: management
+              containerPort: 9090
+          env:
+            - name: TIKO_TENANT_DOMAIN
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_TENANT_DOMAIN}}
+            - name: TIKO_TENANT_SCHEME
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_TENANT_SCHEME}}
+            - name: TIKO_TENANT_PORT
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_TENANT_PORT}}
+            - name: TIKO_TENANT_EDGE_URL
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_TENANT_EDGE_URL}}
+            - name: TIKO_FRONTEND_ORIGINS
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_FRONTEND_ORIGINS}}
+            - name: TIKO_ARRIVAL_LIFETIME_SECONDS
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_ARRIVAL_LIFETIME_SECONDS}}
+            - name: TIKO_MAIL_FROM
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_MAIL_FROM}}
+            - name: SPRING_MAIL_HOST
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_SMTP_HOST}}
+            - name: SPRING_MAIL_PORT
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_SMTP_PORT}}
+            - name: SPRING_MAIL_USERNAME
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: TIKO_SMTP_USER}}
+            - name: SPRING_MAIL_PASSWORD
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: TIKO_SMTP_PASSWORD}}
+            - name: SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_SMTP_AUTH}}
+            - name: SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_SMTP_STARTTLS}}
+            - name: PLATFORM_DB_NAME
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: PLATFORM_DB_NAME}}
+            - name: SPRING_DATASOURCE_URL
+              value: jdbc:postgresql://postgres:5432/$(PLATFORM_DB_NAME)
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: PLATFORM_DB_USER}}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: PLATFORM_DB_PASSWORD}}
+            - name: TIKO_CONTEXT_KEY
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: TIKO_CONTEXT_KEY}}
+            - name: KEYCLOAK_INTERNAL_URL
+              value: http://keycloak:8080
+            - name: PLATFORM_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: PLATFORM_CLIENT_SECRET}}
+            - name: PLATFORM_PUBLIC_URL
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: TIKO_PORTAL_ORIGIN}}
+            - name: PLATFORM_PAYMENTS_PROVIDER
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: PLATFORM_PAYMENTS_PROVIDER}}
+            - name: STRIPE_SECRET_KEY
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: STRIPE_SECRET_KEY}}
+            - name: STRIPE_WEBHOOK_SECRET
+              valueFrom: {secretKeyRef: {name: tiko-secrets, key: STRIPE_WEBHOOK_SECRET}}
+            - name: PLATFORM_PROVISIONAL_PRICES
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: PLATFORM_PROVISIONAL_PRICES}}
+            - name: PLATFORM_SERVICES_QUEUEURL
+              value: http://queue-service:8081
+            - name: PLATFORM_SERVICES_APPOINTMENTURL
+              value: http://appointment-service:8082
+            - name: OTEL_SDK_DISABLED
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: OTEL_SDK_DISABLED}}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              valueFrom: {configMapKeyRef: {name: tiko-config, key: OTEL_EXPORTER_OTLP_ENDPOINT}}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 750m
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: management
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: management
+            periodSeconds: 15
+            timeoutSeconds: 3
+      volumes:
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 128Mi

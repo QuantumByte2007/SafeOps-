@@ -27,7 +27,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * security enabled AND forced, with a policy. A new table without it fails here.
  * And a fresh start holds no data at all.
  */
-@SpringBootTest
+// MockMvc only sees the application context: keep actuator on it here (9090 in real runs, Story CYBER-632)
+@SpringBootTest(properties = "management.server.port=${server.port}")
 class RowSecurityAndFreshStartTest {
 
     static final String URL = QueueTestDatabase.create("queue_fresh");
