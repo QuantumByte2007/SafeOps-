@@ -5,7 +5,6 @@ on:
     branches:
       - main
       - feature1
-      - integrate/feature1-test
   pull_request:
     branches:
       - main
