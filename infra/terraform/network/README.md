@@ -4,7 +4,7 @@ VPC, 2 zones, public/private/data subnets, internet gateway, NAT, VPC endpoints.
 
 Jira: CYBER-623, A2-3
 
-Status: written, not applied yet.
+Status: applied, tested and destroyed on AWS on 2026-12-12 (`docs/couts.md`).
 
 ## What it creates
 

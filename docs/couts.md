@@ -74,7 +74,7 @@ Avec `make` (Linux, macOS) : `make -C infra/terraform up`, `check` ou `down`.
 | `down` | supprime les applications Argo CD, les load balancers et les volumes, détruit la base, EKS et le réseau, puis lance `check` |
 
 `up` et `down` demandent de taper `yes`, puis appliquent sans autre question. Compter environ 30 minutes pour `up`
-et 20 à 30 minutes pour `down` (estimation, à corriger après la première session).
+et 20 à 30 minutes pour `down`.
 
 Les données de la base et les images ECR sont supprimées par `down` : la CI doit renvoyer les images à la session
 suivante.
@@ -83,13 +83,23 @@ suivante.
 
 - **`up` s'arrête :** ce qui est créé est facturé. Corriger et relancer `up`, ou lancer `down`.
 - **`down` s'arrête :** ce qui reste est facturé. Corriger et relancer `down`, qui reprend au même endroit.
-- **Le cluster ne répond plus pendant `down` :** vérifier d'abord son adresse IP dans `terraform.tfvars`. En dernier
-  recours, la variable `SKIP_KUBERNETES=1` saute le nettoyage Kubernetes ; supprimer alors à la main les load
-  balancers et les volumes que `check` affiche.
+- **L'adresse IP a changé depuis `up` :** le script le détecte et donne la nouvelle. La mettre dans
+  `platform/terraform.tfvars`, lancer `terraform -chdir=infra/terraform/platform apply`, puis relancer la commande. Si
+  AWS répond `update in progress`, attendre quelques minutes et recommencer.
+- **Le cluster ne répond toujours pas pendant `down` :** en dernier recours, la variable `SKIP_KUBERNETES=1`
+  saute le nettoyage Kubernetes ; supprimer alors à la main les load balancers et les volumes que `check` affiche.
 
 ## Tests
 
 - `bash infra/terraform/tests/session.test.sh` : les commandes sur un vrai Kubernetes local (k3s) et un AWS simulé.
   Il faut Docker, `kubectl` et AWS CLI ; aucun compte AWS n'est utilisé.
-- **A2-9, sur AWS, à faire :** après `down`, `check` ne montre plus de passerelle NAT, de load balancer, de volume EBS
-  ni d'adresse IP élastique.
+- **Sur AWS, le 2026-12-12 :** premier cycle complet réussi.
+
+| Tâche | Vérifié |
+|---|---|
+| A2-2 | deux `plan` en même temps : le second est refusé (`Error acquiring the state lock`) |
+| A2-3 | seul `tiko-alb` est ouvert à Internet, sur 80 et 443 |
+| A2-5 | même tag envoyé deux fois : refusé, la première image reste |
+| A2-7 | 2 nœuds `Ready`, volume de 1 Go créé, écrit et supprimé. Il n'était pas chiffré : réglage ajouté ensuite, à vérifier à la prochaine session |
+| CYBER-625 | chaque service n'ouvre que sa base, ne peut pas en créer, et doit utiliser TLS |
+| A2-9 | après `down`, plus rien de facturé à l'heure ; Kubernetes n'avait créé aucun load balancer à supprimer |

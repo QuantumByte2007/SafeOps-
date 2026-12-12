@@ -58,6 +58,10 @@ if [ "$1 $2" = "eks update-kubeconfig" ]; then
   cp "$K3S_CONFIG" "$2"
 else exec "$REAL_AWS" "$@"; fi
 STUB
+cat >"$tmp/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+echo "${PUBLIC_ADDRESS:-198.51.100.7}" # the only call is the one that reads the public address
+STUB
 cat >"$tmp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 if [ -n "${FAIL_KUBECTL:-}" ] && [[ "$*" == $FAIL_KUBECTL ]]; then echo "simulated kubectl error" >&2; exit 1; fi
@@ -137,6 +141,9 @@ run up --yes
 check "example address refused" "1 0" "$code $(wc -l <"$tmp/calls" | tr -d ' ')"
 contains "example address explained" "example address" "$tmp/out"
 allowed 198.51.100.7/32
+PUBLIC_ADDRESS=198.51.100.99 run up --yes
+check "up with another address refused" "1 0" "$code $(wc -l <"$tmp/calls" | tr -d ' ')"
+contains "the new address is given" "Put 198.51.100.99/32 there" "$tmp/out"
 run up
 check "no confirmation, nothing done" "1 0" "$code $(wc -l <"$tmp/calls" | tr -d ' ')"
 backend 999999999999
@@ -217,6 +224,13 @@ check "a volume is in use before down" 1 "$(k get pv -o name | wc -l | tr -d ' '
 
 run down
 check "down needs a confirmation" "1 0" "$code $(wc -l <"$tmp/calls" | tr -d ' ')"
+PUBLIC_ADDRESS=198.51.100.99 run down --yes
+check "address changed: nothing is destroyed" "1 " "$code $(calls destroy)"
+contains "address changed: the way out is given" "platform apply, then down again" "$tmp/out"
+allowed 198.51.0.0/16
+PUBLIC_ADDRESS=198.51.100.99 FAIL_KUBECTL="get nodes*" run down --yes
+contains "larger block: the cluster decides" "does not answer" "$tmp/out"
+allowed 198.51.100.7/32
 FAIL_KUBECTL="delete ingress*" run down --yes
 check "cleanup error: nothing is destroyed" "1 " "$code $(calls destroy)"
 contains "cleanup error: the cost is recalled" "still billed" "$tmp/out"

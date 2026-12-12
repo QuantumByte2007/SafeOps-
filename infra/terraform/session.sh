@@ -40,16 +40,24 @@ preflight() {
     die "this AWS session is on another account than backend.hcl: check AWS_PROFILE"
 }
 
+# A home connection often changes its address, and the Kubernetes API only accepts those of terraform.tfvars.
+# Blocks larger than /32 are not compared: the answer of the cluster decides.
+check_address() { # <what to do after the correction>
+  local address
+  address=$(curl -fsS --max-time 10 https://checkip.amazonaws.com | tr -d '\r\n') || return 0
+  grep -v '^ *#' platform/terraform.tfvars | grep -oE '[0-9.]+/[0-9]+' >"$work/blocks" || true
+  if grep -qxF "$address/32" "$work/blocks" || grep -qvE '/32$' "$work/blocks"; then return 0; fi
+  die "your public address is now $address, which is not in platform/terraform.tfvars. Put $address/32 there, then $1"
+}
+
 # kubectl only ever sees this temporary file, so the contexts of the machine are never used
 use_cluster() {
-  work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
   KUBECONFIG=$work/kubeconfig
   if command -v cygpath >/dev/null; then KUBECONFIG=$(cygpath -m "$KUBECONFIG"); fi
   export KUBECONFIG
   aws eks update-kubeconfig --name "$project" --region "$region" --kubeconfig "$KUBECONFIG" >/dev/null
   kubectl get nodes --request-timeout=30s >/dev/null ||
-    die "the Kubernetes API does not answer. Is your public address still in platform/terraform.tfvars? See docs/acces-eks.md"
+    die "the Kubernetes API does not answer. If your address changed since the last apply, run: terraform -chdir=infra/terraform/platform apply, then this command again. See docs/acces-eks.md"
 }
 
 init_roots() {
@@ -69,6 +77,7 @@ up() {
   if grep -q '^[^#]*203\.0\.113\.' platform/terraform.tfvars; then
     die "platform/terraform.tfvars still has the example address: put your public address (docs/acces-eks.md)"
   fi
+  check_address "run up again"
   confirm "This creates resources billed by the hour (docs/couts.md) on the account of ${AWS_PROFILE:-the current keys}."
 
   init_roots # downloads done before anything is billed
@@ -142,6 +151,7 @@ down() {
   elif [ "$(awstext eks list-clusters --query "contains(clusters, '$project')")" = True ]; then
     step "load balancers and volumes created by Kubernetes"
     # not `clean_cluster || ...`: bash would then ignore the errors inside the function
+    check_address "run: terraform -chdir=infra/terraform/platform apply, then down again"
     clean_cluster
   fi
 
@@ -202,6 +212,9 @@ check() {
   fi
   printf '\nNothing is billed by the hour any more. Only bootstrap remains.\n'
 }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
 assume_yes=0
 [ "${2:-}" = --yes ] && assume_yes=1

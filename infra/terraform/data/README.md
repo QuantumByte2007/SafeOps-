@@ -4,8 +4,8 @@ RDS PostgreSQL with one isolated database per service, and the Secrets Manager s
 
 Jira: CYBER-625 (the other application secrets are CYBER-626)
 
-Status: written and tested locally, not applied yet. Needs the network root; needs the cluster (platform root,
-not started) before anything can connect.
+Status: applied, tested and destroyed on AWS on 2026-12-12 (`docs/couts.md`). Needs the network root;
+needs the cluster (platform root) before anything can connect.
 
 ## What it creates
 
