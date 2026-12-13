@@ -246,7 +246,8 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest \
             detect --source /repo --redact --verbose --exit-code 1 \
-            --log-opts="HEAD"
+            --log-opts="HEAD" \
+            --gitleaks-ignore-path /repo/.gitleaksignore
 
   fs-scan:
     name: trivy-fs
