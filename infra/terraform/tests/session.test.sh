@@ -79,7 +79,7 @@ case $action in
     if [ "$1" = rm ]; then echo "forget $root $2" >>"$TEST_DIR/calls"; exit; fi
     if [ -f "$state" ]; then echo "some.resource"; fi
     if [ -f "$state" ] && [ "$root" = edge ]; then echo "helm_release.controller"; fi
-    if [ -f "$state" ] && [ "$root" = gitops ]; then echo "helm_release.argocd"; fi
+    if [ -f "$state" ] && [ "$root" = gitops ]; then printf '%s\n' helm_release.applications helm_release.argocd; fi
     exit ;;
   output) if [ "$2" = node_security_group_id ]; then echo sg-nodes; else echo tiko; fi; exit ;;
 esac
@@ -274,6 +274,7 @@ SKIP_KUBERNETES=1 run down --yes
 check "unreachable cluster: everything is still destroyed" "0 gitops edge data platform network" "$code $(calls destroy)"
 contains "unreachable cluster: its controller is forgotten first" "forget edge helm_release.controller" "$tmp/calls"
 contains "unreachable cluster: Argo CD is forgotten first" "forget gitops helm_release.argocd" "$tmp/calls"
+contains "unreachable cluster: its applications are forgotten too" "forget gitops helm_release.applications" "$tmp/calls"
 
 if [ "$failures" -gt 0 ]; then echo "$failures check(s) failed"; exit 1; fi
 echo "All checks passed"

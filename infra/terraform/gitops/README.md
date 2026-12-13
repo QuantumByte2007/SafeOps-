@@ -1,6 +1,6 @@
 # gitops
 
-Installs Argo CD in the cluster. Argo CD then deploys what it finds in `infra/gitops`.
+Installs Argo CD in the cluster, and the `Application` that deploys Tiko from `infra/gitops/apps/tiko/overlays/prod`.
 
 Jira: A3-2 (CYBER-592), used by CYBER-629
 
@@ -11,8 +11,20 @@ Status: written, not applied yet. Needs the platform root.
 - Argo CD v3.5.9 (chart `argo-cd` 10.11.7) in the namespace `argocd`, one replica of each component.
 - No public address: `kubectl port-forward` only (CYBER-631).
 
-Nothing is deployed by itself: the `Application` objects of `infra/gitops` must then be applied, once their
-placeholders are replaced, for example `kubectl apply -f infra/gitops/observability/argocd/`.
+- The application `tiko`: synchronised with Git, what is removed from Git is removed from the cluster. It adds the
+  address of the ECR registry to the images, because it contains the account id. The tags stay in Git.
+
+Argo CD reads the default branch. To deploy another one: `terraform apply -var repository_revision=<branch>`.
+
+Before Tiko can start, it needs:
+
+- image tags that exist in ECR, instead of `REPLACE_WITH_GIT_SHA` in the overlay (CYBER-629);
+- External Secrets, its `ClusterSecretStore` `aws-secrets-manager`, and the secrets `tiko/production/application` and
+  `tiko/production/ses` (CYBER-626);
+- the edge root, to be reachable from the internet.
+
+The other `Application` objects (observability, security) are not applied here: replace their placeholders first, then
+for example `kubectl apply -f infra/gitops/observability/argocd/`.
 
 ## Run it
 

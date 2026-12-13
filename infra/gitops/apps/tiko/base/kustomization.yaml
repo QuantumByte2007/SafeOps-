@@ -17,6 +17,9 @@ resources:
   - keycloak/keycloak.yaml
   - keycloak/keycloak-bootstrap-job.yaml
 
+  # Messages between services
+  - rabbitmq.yaml
+
   # Application microservices
   - organization-service.yaml
   - queue-service.yaml

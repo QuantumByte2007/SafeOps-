@@ -11,7 +11,15 @@ mock_provider "helm" {}
 
 override_data {
   target = data.terraform_remote_state.platform
-  values = { outputs = { cluster_name = "tiko" } }
+  values = {
+    outputs = {
+      cluster_name = "tiko"
+      image_repository_urls = {
+        frontend      = "111122223333.dkr.ecr.eu-north-1.amazonaws.com/tiko/frontend"
+        queue-service = "111122223333.dkr.ecr.eu-north-1.amazonaws.com/tiko/queue-service"
+      }
+    }
+  }
 }
 
 run "argocd_is_not_public" {
@@ -23,5 +31,20 @@ run "argocd_is_not_public" {
   assert {
     condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", helm_release.argocd.version))
     error_message = "the chart version must be pinned"
+  }
+}
+
+run "tiko_is_deployed_from_git" {
+  command = plan
+  assert {
+    condition = toset(yamldecode(helm_release.applications.values[0]).applications.tiko.source.kustomize.images) == toset([
+      "tiko/frontend=111122223333.dkr.ecr.eu-north-1.amazonaws.com/tiko/frontend:*",
+      "tiko/queue-service=111122223333.dkr.ecr.eu-north-1.amazonaws.com/tiko/queue-service:*",
+    ])
+    error_message = "the images come from ECR and keep the tag written in Git"
+  }
+  assert {
+    condition     = fileexists("../../../${yamldecode(helm_release.applications.values[0]).applications.tiko.source.path}/kustomization.yaml")
+    error_message = "the path read by Argo CD does not exist in this repository"
   }
 }

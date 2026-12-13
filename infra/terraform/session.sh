@@ -163,7 +163,7 @@ down() {
     step "Kubernetes cleanup skipped: check the load balancers and the volumes at the end"
     # these go away with the cluster, which Terraform may not reach
     local release
-    for release in edge/helm_release.controller gitops/helm_release.argocd; do
+    for release in edge/helm_release.controller gitops/helm_release.applications gitops/helm_release.argocd; do
       if [[ "$(terraform -chdir="${release%%/*}" state list)" == *"${release#*/}"* ]]; then
         terraform -chdir="${release%%/*}" state rm "${release#*/}"
       fi
