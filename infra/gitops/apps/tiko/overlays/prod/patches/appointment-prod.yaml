@@ -1,0 +1,38 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: appointment-service
+spec:
+  template:
+    spec:
+      containers:
+        - name: appointment-service
+          env:
+            # RDS
+            - name: SPRING_DATASOURCE_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: tiko-config
+                  key: APPOINTMENTS_JDBC_URL
+
+            # Amazon MQ
+            - name: SPRING_RABBITMQ_HOST
+              valueFrom:
+                configMapKeyRef:
+                  name: tiko-config
+                  key: RABBITMQ_HOST
+
+            - name: SPRING_RABBITMQ_PORT
+              valueFrom:
+                configMapKeyRef:
+                  name: tiko-config
+                  key: RABBITMQ_PORT
+
+            - name: SPRING_RABBITMQ_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: tiko-secrets
+                  key: RABBITMQ_USER
+
+            - name: SPRING_RABBITMQ_SSL_ENABLED
+              value: "true"

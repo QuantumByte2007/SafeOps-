@@ -5,8 +5,24 @@ import java.util.UUID;
 
 public record QueueServicePolicy(String name, String prefix, Integer durationMinutes, boolean active,
                                  boolean appointmentEnabled, boolean walkInEnabled, String opensAt, String closesAt,
-                                 String color, List<Station> stations, boolean configuredCounters, boolean customHours) {
+                                 String color, List<Station> stations, boolean configuredCounters, boolean customHours,
+                                 BookingRules booking) {
     public record Station(UUID id, String name, boolean active, boolean maintenance) {}
+
+    /**
+     * The administrator's booking rules for the service: slot length (null: the duration), places
+     * per slot (null: as many as the counters can take), and the booking window in days from today.
+     */
+    public record BookingRules(Integer slotMinutes, Integer placesPerSlot, int fromDays, int maxDays) {
+        public static final BookingRules DEFAULT = new BookingRules(null, null, 0, 30);
+    }
+
+    public QueueServicePolicy(String name, String prefix, Integer durationMinutes, boolean active,
+                              boolean appointmentEnabled, boolean walkInEnabled, String opensAt, String closesAt,
+                              String color, List<Station> stations, boolean configuredCounters, boolean customHours) {
+        this(name, prefix, durationMinutes, active, appointmentEnabled, walkInEnabled, opensAt, closesAt, color, stations,
+                configuredCounters, customHours, BookingRules.DEFAULT);
+    }
 
     public QueueServicePolicy(String name, String prefix, Integer durationMinutes, boolean active,
                               boolean appointmentEnabled, boolean walkInEnabled) {
@@ -21,6 +37,7 @@ public record QueueServicePolicy(String name, String prefix, Integer durationMin
 
     public QueueServicePolicy {
         stations = stations == null ? List.of() : List.copyOf(stations);
+        booking = booking == null ? BookingRules.DEFAULT : booking;
     }
     public static QueueServicePolicy legacy() {
         return new QueueServicePolicy(null, null, null, true, true, true);

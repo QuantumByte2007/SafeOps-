@@ -163,7 +163,7 @@ class GatewayRoutesTest {
     @Test
     void onlyTheTicketServiceOwnsPublicTicketRoutes() {
         for (String path : List.of("/api/public/queues/qr-a/tickets", "/api/public/tickets/id",
-                "/api/public/tickets/id/cancel", "/api/public/tickets/id/departure")) {
+                "/api/public/tickets/id/cancel")) {
             assertEquals(List.of("ticket-service"), patternsByRoute.entrySet().stream()
                     .filter(route -> route.getValue().stream().anyMatch(pattern -> matches(pattern, path)))
                     .map(Map.Entry::getKey).toList());

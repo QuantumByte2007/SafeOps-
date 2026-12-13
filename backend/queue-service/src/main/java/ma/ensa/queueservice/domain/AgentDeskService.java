@@ -20,7 +20,7 @@ import java.util.UUID;
 @Service
 @Transactional
 public class AgentDeskService {
-    private static final ZoneId TIME_ZONE = ZoneId.of("Africa/Casablanca");
+    private static final ZoneId TIME_ZONE = ma.ensa.tiko.context.TikoTime.ZONE;
 
     @org.springframework.beans.factory.annotation.Value("${tiko.queue.call-timeout-seconds:120}")
     private long callTimeoutSeconds;

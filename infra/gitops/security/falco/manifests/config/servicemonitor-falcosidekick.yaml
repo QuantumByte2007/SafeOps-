@@ -1,0 +1,22 @@
+# Story CYBER-633 - owner: Hiba
+# Scrapes Falcosidekick on its Service "falco-falcosidekick", port "http" 2801, path /metrics
+# (falcosecurity_falcosidekick_falco_events_total, falcosecurity_falcosidekick_outputs_total{destination,status}).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: falcosidekick
+  labels:
+    app.kubernetes.io/part-of: tiko
+spec:
+  namespaceSelector:
+    matchNames:
+      - falco
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: falcosidekick
+      app.kubernetes.io/component: core
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s
+      scrapeTimeout: 10s

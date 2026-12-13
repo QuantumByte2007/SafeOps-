@@ -1,8 +1,7 @@
 /**
- * Fix 2: one single "today", the Africa/Casablanca date, from src/clock.ts.
- * Tests run with the machine in America/Los_Angeles (vitest.config.ts). At 2026-12-01 03:00 UTC it
- * is still Nov 30 there, but already Dec 1 in Casablanca, whether Casablanca is UTC+1 or UTC+0.
- * (tzdata 2026e moves Morocco back to UTC+0 in late 2026, so no test may assume a fixed offset.)
+ * Fix 2: one single "today", the date in Tiko's zone (a fixed UTC+0, as Morocco since tzdata 2026e),
+ * from src/clock.ts. Tests run with the machine in America/Los_Angeles (vitest.config.ts). At
+ * 2026-12-01 03:00 UTC it is still Nov 30 there, but already Dec 1 for Tiko.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,6 +30,13 @@ describe('clock', () => {
       expect(dayOf(instant)).toBe(day);
       expect(new Date(instant).toLocaleTimeString('en-GB', { timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit' })).toBe(time);
     }
+  });
+
+  it('uses a fixed UTC+0, the same in every browser and on the servers, whatever their time zone data', () => {
+    expect(TIME_ZONE).toBe('UTC');
+    expect(casablancaTime('2026-12-10', '09:00')).toBe('2026-12-10T09:00:00.000Z');
+    expect(casablancaTime('2027-07-01', '09:00')).toBe('2027-07-01T09:00:00.000Z'); // summer, Ramadan: no shift
+    expect(dayOf('2026-12-10T23:59:00Z')).toBe('2026-12-10');
   });
 
   it('does day arithmetic on plain days', () => {

@@ -1,0 +1,64 @@
+# Story CYBER-632 - owner: Hiba
+# Values for grafana-community/tempo 3.2.1 (Tempo 3.1, single binary)
+# Traces in S3, S3 access through IRSA (no keys). Receives OTLP from Alloy only.
+
+replicas: 1
+
+tempo:
+  reportingEnabled: false
+  # 14 days of traces.
+  retention: 336h
+  storage:
+    trace:
+      backend: s3
+      s3:
+        # REPLACE_ME: bucket created by infra/terraform (lower case, e.g. tiko-<env>-tempo).
+        bucket: REPLACE_ME-tempo
+        # REPLACE_ME: region of the bucket, e.g. s3.eu-west-3.amazonaws.com
+        endpoint: s3.REPLACE_ME-aws-region.amazonaws.com
+        region: REPLACE_ME-aws-region
+        # No access_key / secret_key: credentials come from the IRSA role below.
+      wal:
+        path: /var/tempo/wal
+  # Only OTLP (from Alloy). Jaeger receivers removed.
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: "0.0.0.0:4317"
+        http:
+          endpoint: "0.0.0.0:4318"
+  # Service graph and span metrics for Grafana, written to Prometheus (remote-write receiver on).
+  metricsGenerator:
+    enabled: true
+    remoteWriteUrl: "http://kps-prometheus.observability.svc:9090/api/v1/write"
+    storage:
+      path: /var/tempo/generator
+  overrides:
+    defaults:
+      metrics_generator:
+        processors:
+          - service-graphs
+          - span-metrics
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 2Gi
+
+serviceAccount:
+  create: true
+  annotations:
+    # REPLACE_ME: IAM role created by infra/terraform (S3 read/write on the Tempo bucket only).
+    eks.amazonaws.com/role-arn: arn:aws:iam::REPLACE_ME_ACCOUNT_ID:role/REPLACE_ME-tempo
+
+# WAL and generator data survive a restart.
+persistence:
+  enabled: true
+  # REPLACE_ME if the EBS CSI StorageClass has another name.
+  storageClassName: gp3
+  size: 10Gi
+
+serviceMonitor:
+  enabled: true

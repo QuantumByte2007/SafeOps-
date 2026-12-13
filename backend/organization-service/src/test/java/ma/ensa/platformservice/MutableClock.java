@@ -4,7 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 
-/** A fixed clock the tests move by hand (one source of time, Africa/Casablanca). */
+/** A fixed clock the tests move by hand (one source of time, UTC+0). */
 public class MutableClock extends Clock {
 
     private volatile Instant now;
@@ -19,7 +19,7 @@ public class MutableClock extends Clock {
         this.now = instant;
     }
 
-    /** Noon in Casablanca on that day. */
+    /** Noon (UTC+0) on that day. */
     public void setDay(String isoDay) {
         this.now = java.time.LocalDate.parse(isoDay).atTime(12, 0).atZone(zone).toInstant();
     }

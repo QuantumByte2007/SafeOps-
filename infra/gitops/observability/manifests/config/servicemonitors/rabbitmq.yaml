@@ -1,0 +1,23 @@
+# Story CYBER-632 - owner: Hiba
+# Scrapes RabbitMQ (rabbitmq_prometheus plugin). /metrics/per-object gives one series per queue,
+# needed by the TikoRabbitMQProblem alert (dead-letter queue tiko.notification.email.failed).
+# Contract with infra/gitops/apps: Service "rabbitmq" in namespace "tiko", label
+# app.kubernetes.io/name: rabbitmq, port named "prometheus" (15692).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: rabbitmq
+  labels:
+    app.kubernetes.io/part-of: tiko
+spec:
+  namespaceSelector:
+    matchNames:
+      - tiko
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  endpoints:
+    - port: prometheus
+      path: /metrics/per-object
+      interval: 30s
+      scrapeTimeout: 10s

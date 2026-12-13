@@ -1,0 +1,23 @@
+# Story CYBER-632 - owner: Hiba
+# Scrapes api-gateway: Spring Boot Actuator on the separate management port.
+# Contract with infra/gitops/apps: the Service in namespace "tiko" has the label
+# app.kubernetes.io/name: api-gateway and a port named "management" (management.server.port).
+# The service does not expose /actuator/prometheus yet: the target stays DOWN until it does.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: api-gateway
+  labels:
+    app.kubernetes.io/part-of: tiko
+spec:
+  namespaceSelector:
+    matchNames:
+      - tiko
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: api-gateway
+  endpoints:
+    - port: management
+      path: /actuator/prometheus
+      interval: 30s
+      scrapeTimeout: 10s

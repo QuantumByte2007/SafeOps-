@@ -1,0 +1,10 @@
+# Story CYBER-633 - owner: Hiba
+# ServiceMonitors and alert rules for Falco, applied by the "falco-config" Argo CD Application
+# (wave 2, after kube-prometheus-stack installed the CRDs).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: falco
+resources:
+  - servicemonitor-falco.yaml
+  - servicemonitor-falcosidekick.yaml
+  - prometheusrule-falco.yaml

@@ -17,7 +17,7 @@ import java.util.UUID;
 /**
  * The organization's own billing, for its ORG_ADMIN: what is owed, paying it, changing plan,
  * cancelling at the period end. Status and dates are computed HERE, on the server's clock
- * (Africa/Casablanca): the web app shows them, it never computes them.
+ * (UTC+0): the web app shows them, it never computes them.
  */
 @Service
 // a refused change answers 4xx; nothing it wrote before the refusal must stay, except audit lines written by the state machine

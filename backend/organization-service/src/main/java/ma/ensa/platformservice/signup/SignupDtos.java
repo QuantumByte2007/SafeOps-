@@ -41,7 +41,7 @@ public final class SignupDtos {
     }
 
     public record SignupStatus(UUID organizationId, String organizationName, String type, String plan, String status,
-                               String email, boolean emailVerified, Checkout checkout) {
+                               String email, boolean emailVerified, Checkout checkout, String paymentProvider) {
     }
 
     public record OutboxMessage(String recipient, String subject, String body) {

@@ -24,7 +24,7 @@ import java.util.UUID;
 @Service
 @Transactional
 public class PublicBookingService {
-    private static final ZoneId ZONE = ZoneId.of("Africa/Casablanca");
+    private static final ZoneId ZONE = ma.ensa.tiko.context.TikoTime.ZONE;
     private static final TenantContext LOOKUP = inside("", "");
     private final BookingQueueClient queues;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
@@ -47,7 +47,8 @@ public class PublicBookingService {
     public Slots slots(String code, LocalDate day) {
         var queue = queues.get(code);
         Instant now = Instant.now();
-        validateDate(day, now);
+        // a day outside the service's booking window has no slot (the page offers the window's days)
+        if (!bookable(queue, day, now)) return slots(queue, List.of(), now);
         Instant from = day.atStartOfDay(ZONE).toInstant();
         Instant to = day.plusDays(1).atStartOfDay(ZONE).toInstant();
         return tenants.as(inside(queue.organizationId(), queue.siteId()), "", () -> {
@@ -55,7 +56,7 @@ public class PublicBookingService {
             var available = scheduled(queue, day, now).stream()
                     .filter(slot -> capacity.canFit(queue, booked, slot))
                     .toList();
-            return new Slots(queue.name(), available, queue.color());
+            return slots(queue, available, now);
         });
     }
 
@@ -63,8 +64,13 @@ public class PublicBookingService {
         return book(code, request, null);
     }
 
-    public PublicAppointment bookForCitizen(String code, BookingRequest request) {
-        return book(code, request, citizen()).appointment();
+    public PublicAppointment bookForCitizen(String code, ma.ensa.appointmentservice.web.PublicBookingController.CitizenBookingRequest request) {
+        TenantContext owner = citizen();
+        // the account's e-mail, never one typed in: the citizen is already identified by Keycloak
+        String email = owner.email();
+        if (email == null || email.isBlank()) throw new ResponseStatusException(HttpStatus.FORBIDDEN, "CITIZEN_EMAIL_REQUIRED");
+        String name = request.name() == null || request.name().isBlank() ? email : request.name().strip();
+        return book(code, new BookingRequest(request.startsAt(), request.reason(), name, email), owner).appointment();
     }
 
     private Booking book(String code, BookingRequest request, TenantContext owner) {
@@ -72,12 +78,13 @@ public class PublicBookingService {
         if (owner != null && owner.hasOrganization() && !owner.organizationId().equals(queue.organizationId())) throw notFound();
         Instant now = Instant.now();
         LocalDate day = request.startsAt().atZone(ZONE).toLocalDate();
-        validateDate(day, now);
+        validateDate(queue, day, now);
         if (!scheduled(queue, day, now).contains(request.startsAt())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "SLOT_UNAVAILABLE");
         }
         return tenants.as(inside(queue.organizationId(), queue.siteId()), "", () -> {
             capacity.reserve(queue, request.startsAt());
+            capacity.requireOnlyOneThatDay(queue, request.startsAt(), owner == null ? null : owner.subject(), request.email(), null);
             Appointment appointment = new Appointment(queue.organizationId(), queue.siteId(), queue.id(),
                     request.startsAt(), request.reason() == null ? "" : request.reason().strip(), request.name().strip());
             appointment.setCustomerEmail(request.email().strip());
@@ -117,15 +124,15 @@ public class PublicBookingService {
     public Slots slotsOwned(UUID id, LocalDate day) {
         var location = ownedLocation(id);
         Instant now = Instant.now();
-        validateDate(day, now);
         return tenants.as(inside(location.getOrganizationId(), location.getSiteId()), "", () -> {
             var booking = appointments.findById(id).orElseThrow(PublicBookingService::notFound);
             checkReschedulable(booking, now);
             var queue = queues.getForStaff(booking.getQueueId(), location.getOrganizationId(), location.getSiteId());
+            if (!bookable(queue, day, now)) return slots(queue, List.of(), now);
             var others = capacity.workload(queue, day.atStartOfDay(ZONE).toInstant(), day.plusDays(1).atStartOfDay(ZONE).toInstant())
                     .stream().filter(row -> !id.equals(row.id())).toList();
-            return new Slots(queue.name(), scheduled(queue, day, now).stream()
-                    .filter(slot -> capacity.canFit(queue, others, slot)).toList(), queue.color());
+            return slots(queue, scheduled(queue, day, now).stream()
+                    .filter(slot -> capacity.canFit(queue, others, slot)).toList(), now);
         });
     }
 
@@ -133,16 +140,17 @@ public class PublicBookingService {
         var location = ownedLocation(id);
         Instant now = Instant.now();
         LocalDate day = startsAt.atZone(ZONE).toLocalDate();
-        validateDate(day, now);
         return tenants.as(inside(location.getOrganizationId(), location.getSiteId()), "", () -> {
             var booking = appointments.findByIdForUpdate(id).orElseThrow(PublicBookingService::notFound);
             checkReschedulable(booking, now);
             if (booking.getStartsAt().equals(startsAt)) return view(booking);
             var queue = queues.getForStaff(booking.getQueueId(), location.getOrganizationId(), location.getSiteId());
+            validateDate(queue, day, now);
             if (!scheduled(queue, day, now).contains(startsAt)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "SLOT_UNAVAILABLE");
             }
             capacity.reserve(queue, startsAt, id);
+            capacity.requireOnlyOneThatDay(queue, startsAt, booking.getOwnerSubject(), booking.getCustomerEmail(), id);
             booking.reschedule(startsAt, queue.duration());
             appointments.flush();
             return view(booking);
@@ -246,7 +254,7 @@ public class PublicBookingService {
             if (hours.dayOfWeek() != day.getDayOfWeek().getValue()) continue;
             Instant open = day.atTime(hours.opensAt()).atZone(ZONE).toInstant();
             Instant close = day.atTime(hours.closesAt()).atZone(ZONE).toInstant();
-            long seconds = queue.duration() * 60L;
+            long seconds = queue.slot() * 60L;
             Instant start = queue.durationMinutes() == null ? SlotCapacity.slotAt(open) : open;
             if (start.isBefore(open)) start = start.plusSeconds(seconds);
             for (; !start.plusSeconds(seconds).isAfter(close); start = start.plusSeconds(seconds)) {
@@ -256,11 +264,22 @@ public class PublicBookingService {
         return result;
     }
 
-    private static void validateDate(LocalDate day, Instant now) {
+    /** The days a customer may book this service: from today + "from" to today + "max" (UTC+0). */
+    static boolean bookable(BookingQueueClient.BookingQueue queue, LocalDate day, Instant now) {
         LocalDate today = now.atZone(ZONE).toLocalDate();
-        if (day.isBefore(today) || day.isAfter(today.plusDays(30))) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "INVALID");
+        return !day.isBefore(today.plusDays(queue.bookingFromDays())) && !day.isAfter(today.plusDays(queue.bookingMaxDays()));
+    }
+
+    private static void validateDate(BookingQueueClient.BookingQueue queue, LocalDate day, Instant now) {
+        if (!bookable(queue, day, now)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "OUTSIDE_BOOKING_WINDOW");
         }
+    }
+
+    private static Slots slots(BookingQueueClient.BookingQueue queue, List<Instant> available, Instant now) {
+        LocalDate today = now.atZone(ZONE).toLocalDate();
+        return new Slots(queue.name(), available, queue.color(),
+                today.plusDays(queue.bookingFromDays()), today.plusDays(queue.bookingMaxDays()));
     }
 
     private static TenantContext inside(String org, String site) {

@@ -1,0 +1,100 @@
+# One-time creation of the service databases on RDS (CYBER-625). Its own namespace keeps the master login
+# away from the application pods. AWS access: EKS Pod Identity, see infra/terraform/data/setup-job.tf.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: db-setup
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: db-setup
+  namespace: db-setup
+automountServiceAccountToken: false
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: no-ingress
+  namespace: db-setup
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-setup
+  namespace: db-setup
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app: db-setup
+    spec:
+      serviceAccountName: db-setup
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: fetch-logins
+          image: public.ecr.aws/aws-cli/aws-cli:2.43.7
+          command: ["bash", "/scripts/fetch-logins.sh"]
+          env:
+            - name: AWS_REGION
+              value: eu-north-1
+            - name: HOME
+              value: /work
+            - name: DB_INSTANCE
+              value: tiko
+            - name: SECRET_PREFIX
+              value: tiko/db
+            # <secret key>:<database>:<user>, the same list as var.databases in infra/terraform/data
+            - name: DATABASES
+              value: platform:platform:platform queue:tiko:tiko appointments:appointments:appointments keycloak:keycloak:keycloak
+          volumeMounts: &mounts
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+            - name: work
+              mountPath: /work
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources: &resources
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+      containers:
+        - name: create-databases
+          image: postgres:17.12-alpine
+          command: ["bash", "/scripts/create-databases.sh"]
+          env:
+            - name: PGSSLMODE
+              value: require
+          volumeMounts: *mounts
+          securityContext: *locked
+          resources: *resources
+      volumes:
+        - name: scripts
+          configMap:
+            name: db-setup-scripts
+        - name: work
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi

@@ -21,8 +21,8 @@ import uuid
 
 from tiko import FRONTEND, Api, Checks, SseListener, ensure_identity, kcadm, login, mails_to, psql, register, save_accounts, env_value
 
-# Africa/Casablanca is UTC+1 outside Ramadan (no tzdata on Windows Python by default)
-ZONE = dt.timezone(dt.timedelta(hours=1))
+# Tiko's zone: a fixed UTC+0 (Morocco keeps UTC+0 all year since tzdata 2026e)
+ZONE = dt.timezone.utc
 RUN = time.strftime("%m%d%H%M") + secrets.token_hex(2)
 PASSWORD = "E2e-" + secrets.token_urlsafe(12)
 c = Checks()
@@ -37,11 +37,22 @@ def signup(label: str, color_hint: str) -> dict:
     c.check(f"signup {label} created", 201, status)
     sid, stoken = created["signupId"], created["signupToken"]
     hdr = {"X-Signup-Token": stoken}
-    _, mails = anonymous.get(f"/api/platform/signup/{sid}/emails", headers=hdr)
-    token = next((m["body"].split("token=")[1].split()[0] for m in (mails or []) if "token=" in m["body"]), None)
-    c.check(f"signup {label}: verification e-mail in the simulated outbox", True, token is not None)
+    # with an SMTP server the e-mail really leaves (Mailpit) and the outbox is not readable (404)
+    outbox_status, _ = anonymous.get(f"/api/platform/signup/{sid}/emails", headers=hdr)
+    c.check(f"signup {label}: the simulated outbox is closed once SMTP is configured", 404, outbox_status)
+    mail = next((m for m in mails_to(email) if "Confirmez" in m.get("Subject", "")), None)
+    found = re.search(r"/signup/verify\?token=([A-Za-z0-9_-]+)", mail["Text"]) if mail else None
+    c.check(f"signup {label}: verification e-mail received (Mailpit)", True, found is not None)
+    token = found.group(1) if found else ""
     c.check(f"signup {label}: e-mail verified", 200, anonymous.post("/api/platform/signup/verify", {"token": token})[0])
+    _, st = anonymous.get(f"/api/platform/signup/{sid}", headers=hdr)
+    c.check(f"signup {label}: e-mail shown verified", True, st.get("emailVerified"))
     status, checkout = anonymous.post(f"/api/platform/signup/{sid}/checkout", headers=hdr)
+    if st.get("paymentProvider") != "FAKE":
+        # Stripe (test mode): the payment happens on Stripe's page, see frontend/tests/signup-payment.spec.ts
+        c.check(f"signup {label}: checkout opens Stripe's page", True, str(checkout.get("redirectUrl", "")).startswith("https://checkout.stripe.com/"))
+        sys.exit("The API scenario activates its organizations with the fake provider: run the stack with "
+                 "PLATFORM_PAYMENTS_PROVIDER=fake (the Stripe payment is covered by the browser test).")
     session = checkout["redirectUrl"].split("session=")[1].split("&")[0]
     c.check(f"signup {label}: fake payment applied", "APPLIED",
             anonymous.post("/api/platform/payments/fake/complete", {"session": session})[1].get("outcome"))
@@ -182,6 +193,11 @@ def main() -> int:
         "startsAt": first, "name": "Citoyen E2E", "email": citizen_email, "reason": "E2E"})
     c.check("citizen books the first slot", 201, status)
     appointment = booked["id"]
+    if len(available) > 1:
+        status, second_booking = as_citizen.post(f"/api/citizen/appointments/queues/{queue_code}", {
+            "startsAt": available[-1], "name": "Citoyen E2E", "email": citizen_email, "reason": "E2E"})
+        c.check("a second appointment the same day for the same service is refused", (409, "ALREADY_BOOKED_THAT_DAY"),
+                (status, (second_booking or {}).get("code")))
     # arrival is accepted from 15 minutes before the appointment: late in the day the first free slot
     # can be further away (earlier runs took the nearer ones), so it is brought to now, like the
     # call expiry further down, instead of waiting
@@ -240,6 +256,15 @@ def main() -> int:
     c.check("citizen sees IN_SERVICE", "IN_SERVICE", anonymous.get(f"/api/public/tickets/{ticket_id}")[1].get("status"))
     c.check("agent ends the service", 200, agent.post(f"/api/tickets/{ticket_id}/served")[0])
     c.check("citizen sees SERVED", "SERVED", anonymous.get(f"/api/public/tickets/{ticket_id}")[1].get("status"))
+    c.check("the customer has no departure to confirm: the agent ended the service", lambda s: s in (404, 405),
+            anonymous.post(f"/api/public/tickets/{ticket_id}/departure")[0])
+    completed = None
+    for _ in range(30):
+        completed = next((x.get("status") for x in as_citizen.get("/api/citizen/appointments")[1] or [] if x.get("id") == appointment), None)
+        if completed == "COMPLETED":
+            break
+        time.sleep(1)
+    c.check("the appointment is COMPLETED once the agent served its ticket", "COMPLETED", completed)
     pushed = citizen_live.wait_for(initial + 3, 10)
     c.check("the citizen stream was pushed the call, start and end (RabbitMQ -> SSE)", True, len(pushed) - initial >= 3)
     c.check("the agent stream received changes", True, len(staff_live.wait_for(3, 5)) >= 3)

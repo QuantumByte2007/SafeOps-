@@ -41,6 +41,8 @@ public interface AppointmentRepository extends JpaRepository<Appointment, UUID> 
 
     List<Appointment> findBySiteIdOrderByStartsAtAsc(String siteId);
 
+    List<Appointment> findTop200ByStatusAndTicketIdIsNotNullOrderByStartsAtAsc(AppointmentStatus status);
+
     List<Appointment> findAllByOrderByStartsAtAsc();
 
     /** For the reminder job only (REMINDER_JOB context): booked, with an e-mail, not reminded yet, starting soon. */

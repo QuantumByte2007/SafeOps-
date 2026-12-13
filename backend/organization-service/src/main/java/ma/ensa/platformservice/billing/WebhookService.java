@@ -58,6 +58,29 @@ public class WebhookService {
         return outcome;
     }
 
+    /**
+     * The customer came back from the payment page: asks the provider (its API, not the browser)
+     * where the organization's latest open checkout stands, and applies it like a signed event.
+     * Null when there is nothing to confirm yet (no open checkout, not paid, or a provider that
+     * cannot be asked).
+     */
+    public Outcome confirm(UUID organizationId) {
+        String ref = platform.run(() -> jdbc.sql("""
+                        SELECT provider_ref FROM payment WHERE organization_id = ? AND provider = ?
+                        AND status = 'PENDING' AND provider_ref IS NOT NULL ORDER BY created_at DESC LIMIT 1""")
+                .params(organizationId, provider.code()).query(String.class).optional().orElse(null));
+        if (ref == null) {
+            return null;
+        }
+        ProviderEvent event = provider.lookup(ref).orElse(null);
+        if (event == null) {
+            return null;
+        }
+        Outcome outcome = tx.execute(status -> platform.run(() -> process(event)));
+        log.info("provider lookup {} ({}): {}", event.id(), event.type(), outcome);
+        return outcome;
+    }
+
     private Outcome process(ProviderEvent event) {
         int fresh = jdbc.sql("""
                         INSERT INTO webhook_event (event_id, provider, type, event_created_at, received_at, outcome)

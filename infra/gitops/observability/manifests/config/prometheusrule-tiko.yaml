@@ -1,0 +1,87 @@
+# Story CYBER-632 - owner: Hiba
+# Five base alerts for Tiko. Routed by Alertmanager (receiver "null" until real receivers exist).
+# Spring Boot metrics (http_server_requests_*) need micrometer-registry-prometheus in the services;
+# the p95 latency alert also needs
+#   management.metrics.distribution.percentiles-histogram.http.server.requests=true
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: tiko-base-alerts
+  labels:
+    app.kubernetes.io/part-of: tiko
+spec:
+  groups:
+    - name: tiko.base
+      rules:
+        - alert: TikoPodCrashLooping
+          expr: |
+            max by (namespace, pod, container) (
+              kube_pod_container_status_waiting_reason{namespace="tiko", reason="CrashLoopBackOff"}
+            ) == 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "{{ $labels.pod }} ({{ $labels.container }}) is in CrashLoopBackOff"
+            description: "Container {{ $labels.container }} of pod {{ $labels.namespace }}/{{ $labels.pod }} keeps restarting for more than 5 minutes. Check: kubectl -n tiko logs {{ $labels.pod }} -c {{ $labels.container }} --previous"
+
+        - alert: TikoHigh5xxRate
+          expr: |
+            (
+              sum by (job) (rate(http_server_requests_seconds_count{namespace="tiko", status=~"5.."}[5m]))
+              /
+              sum by (job) (rate(http_server_requests_seconds_count{namespace="tiko"}[5m]))
+            ) > 0.05
+            and
+            sum by (job) (rate(http_server_requests_seconds_count{namespace="tiko"}[5m])) > 0.1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.job }}: more than 5% of requests fail with 5xx"
+            description: "{{ $labels.job }} answers {{ $value | humanizePercentage }} of its requests with a 5xx status over the last 5 minutes."
+
+        - alert: TikoHighLatencyP95
+          expr: |
+            histogram_quantile(0.95,
+              sum by (job, le) (rate(http_server_requests_seconds_bucket{namespace="tiko", uri!~"/actuator.*"}[5m]))
+            ) > 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.job }}: p95 latency above 1 s"
+            description: "The p95 latency of {{ $labels.job }} is {{ $value | humanizeDuration }} (threshold 1 s) for 10 minutes."
+
+        - alert: TikoDiskAlmostFull
+          expr: |
+            (
+              kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes < 0.15
+            )
+            or
+            (
+              node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs", mountpoint="/"}
+              / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs", mountpoint="/"} < 0.15
+            )
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Less than 15% disk space left"
+            description: "{{ with $labels.persistentvolumeclaim }}PVC {{ $labels.namespace }}/{{ . }}{{ else }}Node {{ $labels.instance }} root filesystem{{ end }} has {{ $value | humanizePercentage }} free."
+
+        - alert: TikoRabbitMQProblem
+          expr: |
+            (up{namespace="tiko", job="rabbitmq"} == 0)
+            or
+            (max by (namespace) (rabbitmq_alarms_memory_used_watermark{namespace="tiko"}) > 0)
+            or
+            (max by (namespace) (rabbitmq_alarms_free_disk_space_watermark{namespace="tiko"}) > 0)
+            or
+            (sum by (namespace, queue) (rabbitmq_queue_messages{namespace="tiko", queue="tiko.notification.email.failed"}) > 0)
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "RabbitMQ is down, in alarm, or e-mails are dead-lettered"
+            description: "RabbitMQ target down, memory/disk alarm raised, or messages waiting in tiko.notification.email.failed (failed e-mail deliveries). Value: {{ $value }}."

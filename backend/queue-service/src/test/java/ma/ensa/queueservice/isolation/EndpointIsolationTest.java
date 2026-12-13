@@ -155,12 +155,10 @@ class EndpointIsolationTest {
      * organization or site id is ever sent. Covered by PublicQueueTest (real status, read-only).
      */
     static final java.util.Set<String> PUBLIC = java.util.Set.of("GET /api/public/queues/{code}", "GET /api/public/organizations/{slug}/queues", "POST /api/public/queues/{code}/tickets",
-            "GET /api/public/tickets/{id}", "POST /api/public/tickets/{id}/cancel",
-            "POST /api/public/tickets/{id}/departure");
+            "GET /api/public/tickets/{id}", "POST /api/public/tickets/{id}/cancel");
     /** platform-service only (signed SERVICE caller), see PublicQueueTest. */
-    static final java.util.Set<String> SERVICE = java.util.Set.of("POST /internal/organizations/{organizationId}/purge", "GET /internal/booking-queue", "GET /internal/queue-reference", "POST /internal/appointment-arrivals",
+    static final java.util.Set<String> SERVICE = java.util.Set.of("POST /internal/organizations/{organizationId}/purge", "GET /internal/booking-queue", "GET /internal/queue-reference", "POST /internal/appointment-arrivals", "POST /internal/appointment-outcomes",
             "POST /internal/tickets/queues/{code}", "GET /internal/tickets/{id}", "POST /internal/tickets/{id}/cancel",
-            "POST /internal/tickets/{id}/departure",
             // appointment-service (staff booking), notification-service (ticket stream), organization-service (provisioning)
             "GET /internal/staff-booking-queue", "GET /internal/ticket-stream/{id}", "POST /internal/service-queues");
 

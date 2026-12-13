@@ -6,6 +6,7 @@ import { useApi } from '../shared/use-api';
 import { ErrorNote } from '../shared/ui';
 import { useOrg } from './OrgSpace';
 import { OrganizationResourcesPage } from './OrganizationResources';
+import { TIME_ZONE } from '../clock';
 
 const tabs = [
   ['supervision', 'Supervision'], ['counters', 'Guichets'], ['services', 'Prestations'], ['sharing', 'Mutualisation'],
@@ -59,7 +60,7 @@ function Supervision() {
       <div><strong>{rows.filter(row => row.current).length}</strong><span>Appels et prises en charge</span></div>
       <div><strong>{missing.length}</strong><span>Prestations sans couverture</span></div>
     </div>
-    <p className="muted">Actualisé à {new Date(data.checkedAt).toLocaleTimeString('fr-FR', { timeZone: 'Africa/Casablanca' })}</p>
+    <p className="muted">Actualisé à {new Date(data.checkedAt).toLocaleTimeString('fr-FR', { timeZone: TIME_ZONE })}</p>
     <label className="appointment-field">État du guichet
       <select value={filter} onChange={event => setFilter(event.target.value as Status | '')}>
         <option value="">Tous les états</option>

@@ -75,6 +75,8 @@ export function OrganizationResourcesPage({ section }: { section: 'services' | '
           prefix: field('prefix').toUpperCase(), durationMinutes: Number(field('duration')),
           appointmentEnabled: data.has('appointment'), walkInEnabled: data.has('walkin'), active: data.has('active'),
           queueCode: field('queueCode') || null,
+          slotMinutes: Number(field('slotMinutes')), placesPerSlot: Number(field('placesPerSlot')),
+          bookingFromDays: Number(field('bookingFromDays')), bookingMaxDays: Number(field('bookingMaxDays')),
         });
         setEditor(null);
         await api.saveResourceHours('services', saved.id, field('opensAt') || null, field('closesAt') || null);
@@ -156,6 +158,18 @@ export function OrganizationResourcesPage({ section }: { section: 'services' | '
         <label>{t('org.resources.duration')}<input name="duration" type="number" required min={1} max={240} defaultValue={editor.row?.durationMinutes ?? 15} /></label>
         <label className="choice-inline"><input type="checkbox" name="appointment" defaultChecked={editor.row?.appointmentEnabled ?? true} />{t('org.resources.appointment')}</label>
         <label className="choice-inline"><input type="checkbox" name="walkin" defaultChecked={editor.row?.walkInEnabled ?? true} />{t('org.resources.walkin')}</label>
+        <fieldset className="choice-list" data-testid="booking-rules">
+          <legend>{t('org.resources.bookingRules')}</legend>
+          <label>{t('org.resources.slotMinutes')}<input name="slotMinutes" type="number" required min={5} max={240}
+            defaultValue={editor.row?.slotMinutes ?? editor.row?.durationMinutes ?? 15} /></label>
+          <label>{t('org.resources.placesPerSlot')}<input name="placesPerSlot" type="number" required min={1} max={100}
+            defaultValue={editor.row?.placesPerSlot ?? 1} /></label>
+          <label>{t('org.resources.bookingFromDays')}<input name="bookingFromDays" type="number" required min={0} max={365}
+            defaultValue={editor.row?.bookingFromDays ?? 0} /></label>
+          <label>{t('org.resources.bookingMaxDays')}<input name="bookingMaxDays" type="number" required min={0} max={365}
+            defaultValue={editor.row?.bookingMaxDays ?? 30} /></label>
+          <p className="muted">{t('org.resources.bookingWindowHint')}</p>
+        </fieldset>
       </>}
       {editor.type === 'counter' && <label className="choice-inline">
         <input type="checkbox" name="maintenance" defaultChecked={editor.row?.maintenance} />{t('org.resources.maintenance')}

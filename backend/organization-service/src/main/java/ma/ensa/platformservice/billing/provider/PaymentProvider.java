@@ -28,6 +28,17 @@ public interface PaymentProvider {
     ProviderEvent verify(byte[] rawBody, String signatureHeader);
 
     /**
+     * Asks the provider itself (its API, authenticated by the platform's secret key) where one
+     * checkout stands. Used when the customer comes back from the payment page, so a stack the
+     * provider cannot reach (a local one, no webhook) still learns the outcome from the provider,
+     * never from the browser. Empty when the provider cannot be asked (the fake one) or the
+     * checkout is not completed and paid.
+     */
+    default java.util.Optional<ProviderEvent> lookup(String providerRef) {
+        return java.util.Optional.empty();
+    }
+
+    /**
      * @param amountMinor in centimes; null while the plan price is not decided (the fake provider
      *                    accepts it, Stripe refuses it)
      */

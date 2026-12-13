@@ -1,0 +1,44 @@
+# Story CYBER-633 - owner: Hiba
+# Argo CD Application: Wazuh agent DaemonSet (one agent per EKS node) and its enrollment ExternalSecret.
+# CANNOT WORK until the Wazuh manager exists (infra/terraform/modules/wazuh) and REPLACE_ME values are filled.
+# Wave 2: after the ExternalSecret CRD (platform) and observability-secrets; independent from Falco.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: wazuh-agent
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  # REPLACE_ME: switch to a dedicated "security" AppProject once infra/gitops/platform defines it.
+  project: default
+  source:
+    repoURL: https://github.com/QuantumByte2007/SafeOps-.git
+    # HEAD = the default branch of the repository. REPLACE_ME if the team deploys from another branch.
+    targetRevision: HEAD
+    path: infra/gitops/security/wazuh-agent/manifests
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: wazuh-agent
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      # ExternalSecret CRD comes from External Secrets Operator (infra/gitops/platform).
+      - SkipDryRunOnMissingResource=true
+    managedNamespaceMetadata:
+      labels:
+        # The agent reads host files through hostPath volumes and runs as root (s6 init of the official image).
+        pod-security.kubernetes.io/enforce: privileged
+        pod-security.kubernetes.io/warn: baseline
+        pod-security.kubernetes.io/audit: baseline
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

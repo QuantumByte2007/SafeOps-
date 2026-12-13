@@ -36,6 +36,13 @@ export async function accessToken(): Promise<string | null> {
   return keycloak.token ?? null;
 }
 
+/** The signed-in person's name from their Keycloak token (null when unknown or nobody is signed in). */
+export function signedInName(): string | null {
+  const claims = keycloak.tokenParsed as { name?: string; given_name?: string; family_name?: string } | undefined;
+  const name = claims?.name ?? [claims?.given_name, claims?.family_name].filter(Boolean).join(' ');
+  return name?.trim() || null;
+}
+
 /** Sends the user to the Keycloak sign-in page, then back to `path`. */
 function internalRedirect(path: string) {
   const target = new URL(path, window.location.origin);
@@ -55,9 +62,14 @@ export function login(path: string) {
  * only ask the signed-in account's password again, without a way to change the account.
  */
 export function switchAccount(path: string, create = false) {
-  const back = internalRedirect(path);
-  localStorage.setItem('tiko.switch-account', JSON.stringify({ until: Date.now() + 10 * 60_000, create }));
-  void init(undefined).then(() => keycloak.logout({ redirectUri: back }));
+  // check-sso first: the sign-out then carries the session's id token, so Keycloak signs out at once
+  // (without it, Keycloak asks "Do you want to log out?"); nobody signed in: straight to the form
+  void startAuth().then(authenticated => {
+    if (!authenticated) return (create ? registerCitizen : login)(path);
+    const back = internalRedirect(path);
+    localStorage.setItem('tiko.switch-account', JSON.stringify({ until: Date.now() + 10 * 60_000, create }));
+    return keycloak.logout({ redirectUri: back });
+  });
 }
 
 /**

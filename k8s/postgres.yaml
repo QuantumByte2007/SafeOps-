@@ -1,7 +1,11 @@
+# PostgreSQL 17 for a local cluster: 4 databases, each with its own limited user (db-init.sh).
+# In AWS this is RDS; the same databases and users are created there by a one-time job.
 apiVersion: v1
 kind: Service
 metadata:
   name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
 spec:
   clusterIP: None
   selector:
@@ -25,6 +29,7 @@ spec:
     metadata:
       labels:
         app: postgres
+        app.kubernetes.io/name: postgres
         role: database
     spec:
       serviceAccountName: sa-postgres

@@ -8,7 +8,7 @@ import java.time.LocalDate;
 import java.time.temporal.TemporalAdjusters;
 
 /**
- * The billing calendar. ONE source of time: the injected Clock, in Africa/Casablanca (see
+ * The billing calendar. ONE source of time: the injected Clock, in UTC+0 (see
  * PlatformConfiguration). Never the browser's clock, never a fixed UTC offset.
  * <ul>
  *     <li>the first month is charged pro rata, from the signup day to the end of the month;</li>

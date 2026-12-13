@@ -45,7 +45,7 @@ import static ma.ensa.tiko.context.TenantContext.ORG_ADMIN;
 public class QueueFeatures {
 
     private static final Logger log = LoggerFactory.getLogger(QueueFeatures.class);
-    static final ZoneId ZONE = ZoneId.of("Africa/Casablanca");
+    static final ZoneId ZONE = ma.ensa.tiko.context.TikoTime.ZONE;
     /** "Bientôt votre tour": sent when the ticket is this close to the counter (1 = next). */
     static final int SOON_POSITION = 3;
 
@@ -168,7 +168,7 @@ public class QueueFeatures {
 
     // ---------------------------------------------------------------- statistics
 
-    /** Simple statistics, every plan: today in Casablanca. */
+    /** Simple statistics, every plan: today (UTC+0). */
     @Transactional(readOnly = true)
     public SimpleStats simple(String siteId) {
         TenantContextHolder.require().requireRole(AGENT, MANAGER, ORG_ADMIN);

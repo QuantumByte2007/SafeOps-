@@ -1,0 +1,38 @@
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: tiko
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: tiko
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+
+  # Identity
+  - keycloak/keycloak.yaml
+  - keycloak/keycloak-bootstrap-job.yaml
+
+  # Application microservices
+  - organization-service.yaml
+  - queue-service.yaml
+  - appointment-service.yaml
+  - ticket-service.yaml
+  - user-service.yaml
+  - estimation-service.yaml
+  - notification-service.yaml
+  - onboarding-service.yaml
+  - api-gateway.yaml
+  - frontend.yaml
+
+  # Common network security
+  - network-policies.yaml
+
+configMapGenerator:
+  - name: keycloak-bootstrap
+    files:
+      - keycloak/scripts/keycloak-bootstrap.sh

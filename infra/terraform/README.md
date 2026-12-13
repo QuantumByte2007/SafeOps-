@@ -1,0 +1,29 @@
+# tiko-infra
+
+Terraform for the Tiko AWS environment (EKS, RDS, network, edge, security).
+Created for jury sessions and destroyed afterwards to control cost.
+
+## Rules
+- No secret value in Git. Secrets live in AWS Secrets Manager; Terraform only creates the empty shell.
+- Changes go through pull requests. Only one pipeline (or one person) runs `terraform apply`.
+- State is remote (S3 + locking). Never commit `*.tfstate` or `*.tfvars`.
+- The environment must be destroyable: test `destroy` early (CYBER-624).
+
+## Layout
+Each folder is one Terraform root. See its README for scope and linked Jira tickets.
+Order of creation: bootstrap (budget alerts first, then the state bucket), network, platform, data,
+edge, security, wazuh. Everything but bootstrap is destroyed after each session.
+`session.sh up` and `session.sh down` create and destroy network, platform and data in the right order, and
+`session.sh check` lists what is billed: see `docs/couts.md`. A new root must be added to its `roots` list and to `up`.
+The other roots share the backend settings in `backend.hcl` (git-ignored), written from the
+bootstrap outputs: `terraform init -backend-config=../backend.hcl` (see `backend.hcl.example`).
+
+## Account
+The Tiko project account uses the new AWS experience on the Free Plan: its Region is assigned by
+AWS from the contact country (eu-north-1 for a Moroccan address: confirm in AWS Settings > Project >
+Overview > Region) and cannot be changed; GuardDuty is not available; the 100 USD of
+credits are shared with another project and the Free Plan ends when they run out.
+Details in `docs/aws-setup.md`.
+
+## Open decisions (see the team guide)
+Cosign mode, Wazuh sizing.

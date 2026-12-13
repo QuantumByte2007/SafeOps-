@@ -1,0 +1,100 @@
+# Story CYBER-633 - owner: Hiba
+# Helm values for falcosecurity/falco 9.2.2 (Falco 0.45.2) with its Falcosidekick sub-chart.
+# Falco runs as a DaemonSet (one pod per node), watches system calls through eBPF and sends every event
+# at priority "notice" or above to Falcosidekick, which forwards "warning" and above to Discord.
+# Tiko-specific rules: values/falco-tiko-rules.yaml (second value file of the Argo CD Application).
+
+# ------------------------------------------------------------------ driver
+driver:
+  enabled: true
+  # modern_ebpf: CO-RE probe embedded in the Falco binary, nothing to compile or download on the node.
+  # Needs a kernel >= 5.8 with BTF (/sys/kernel/btf/vmlinux). EKS AMIs have it: Amazon Linux 2023 (6.1+),
+  # Bottlerocket (6.1+), Amazon Linux 2 (5.10).
+  # Fallback if a node kernel is too old or has no BTF: kind: kmod. The kernel module is then loaded by the
+  # falco-driver-loader init container, which downloads a prebuilt module for that exact kernel (or builds it
+  # with the kernel headers): it needs egress to download.falco.org and is more fragile on kernel upgrades.
+  # (The legacy "ebpf" probe is not offered by this chart any more.)
+  kind: modern_ebpf
+  modernEbpf:
+    # false = the Falco container is privileged. true would use only CAP_SYS_RESOURCE, CAP_BPF, CAP_PERFMON,
+    # CAP_SYS_PTRACE; worth trying on the real nodes (AL2023) once Falco runs, then switch here.
+    leastPrivileged: false
+
+# Pick the event sources: syscalls only (no Kubernetes audit plugin, EKS audit logs go to CloudWatch).
+collectors:
+  enabled: true
+
+# Default rules come from the falcoctl init container (OCI artifact falco-rules, major 5).
+# The "follow" sidecar is disabled: rule updates must come through Git (bump the chart), not by themselves.
+falcoctl:
+  artifact:
+    install:
+      enabled: true
+    follow:
+      enabled: false
+
+# One Falco pod on every node, including tainted node groups (a node without Falco is a blind spot).
+tolerations:
+  - effect: NoSchedule
+    operator: Exists
+  - effect: NoExecute
+    operator: Exists
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    memory: 1024Mi
+
+# ------------------------------------------------------------------ metrics
+# Prometheus endpoint :8765/metrics served by the Falco web server, Service "falco-metrics".
+# The ServiceMonitor lives in manifests/config (same style as infra/gitops/observability), not in the chart.
+metrics:
+  enabled: true
+  # Interval of the internal snapshot only; the /metrics endpoint is computed at each scrape.
+  interval: 15m
+  outputRule: false
+  kernelEventCountersEnabled: true
+  libbpfStatsEnabled: true
+  convertMemoryToMB: true
+  includeEmptyValues: false
+serviceMonitor:
+  create: false
+
+# ------------------------------------------------------------------ falco.yaml
+falco:
+  # Events below this priority are not even emitted (keeps CPU and Falcosidekick traffic low).
+  priority: notice
+  json_output: true
+  json_include_output_property: true
+  json_include_tags_property: true
+  # http_output to Falcosidekick is set by the chart when falcosidekick.enabled is true.
+  buffered_outputs: false
+
+# ------------------------------------------------------------------ Falcosidekick
+falcosidekick:
+  enabled: true
+  replicaCount: 2
+  webui:
+    # No UI: it would need its own Redis and an exposed endpoint. Alerts go to Discord, metrics to Grafana.
+    enabled: false
+  serviceMonitor:
+    enabled: false
+  prometheusRules:
+    enabled: false
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+  config:
+    # Secret synced by External Secrets (manifests/secrets): DISCORD_WEBHOOKURL. Never put the URL in this file.
+    existingSecret: falcosidekick-discord
+    discord:
+      # Left empty on purpose: the value comes from the Secret above.
+      webhookurl: ""
+      minimumpriority: "warning"
+    # Added to every message, to tell environments apart in the Discord channel.
+    customfields: "cluster:tiko-REPLACE_ME"

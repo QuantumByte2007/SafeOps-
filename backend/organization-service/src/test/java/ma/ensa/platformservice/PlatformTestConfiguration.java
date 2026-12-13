@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Test doubles: accounts in memory, a frozen clock (2026-11-21 in Casablanca), and an e-mail
+ * Test doubles: accounts in memory, a frozen clock (2026-11-21 (UTC+0)), and an e-mail
  * sender that can be told to fail, to check that a failed signup leaves nothing behind.
  */
 @TestConfiguration

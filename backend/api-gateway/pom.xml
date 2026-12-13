@@ -53,6 +53,11 @@
             <artifactId>tiko-context</artifactId>
             <version>0.0.1-SNAPSHOT</version>
         </dependency>
+        <!-- Prometheus format for /actuator/prometheus (Story CYBER-632) -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-gateway-server-webmvc</artifactId>

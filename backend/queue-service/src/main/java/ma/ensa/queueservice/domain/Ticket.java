@@ -11,7 +11,6 @@ import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 @Entity
@@ -173,15 +172,6 @@ public class Ticket {
         closedAt = Instant.now();
     }
 
-    public void confirmDeparture() {
-        if (status != TicketStatus.SERVED) {
-            throw new TicketTransitionException(code, status, TicketStatus.SERVED);
-        }
-        if (departedAt == null) {
-            departedAt = Instant.now().truncatedTo(ChronoUnit.MICROS);
-        }
-    }
-
     private void moveTo(TicketStatus required, TicketStatus next) {
         if (status != required) {
             throw new TicketTransitionException(code, status, next);
@@ -200,6 +190,7 @@ public class Ticket {
     public String getCode() { return code; }
     public String getOwnerName() { return ownerName; }
     public TicketStatus getStatus() { return status; }
+    public UUID getAppointmentId() { return appointmentId; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getCalledAt() { return calledAt; }
     public Instant getServiceStartedAt() { return serviceStartedAt; }

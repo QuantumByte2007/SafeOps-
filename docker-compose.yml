@@ -140,10 +140,11 @@ services:
       # shared with the api-gateway: only requests it signed are served
       TIKO_CONTEXT_KEY: ${TIKO_CONTEXT_KEY}
       KEYCLOAK_INTERNAL_URL: http://keycloak:8080
-      # links in the (simulated) e-mails point to the web app served by the frontend container
+      # links in the e-mails point to the web app served by the frontend container
       PLATFORM_PUBLIC_URL: ${TIKO_PORTAL_ORIGIN:-http://localhost:${FRONTEND_PORT}}
       SPRING_CONFIG_IMPORT: optional:file:/bootstrap/platform.properties
-      # payments: Stripe TEST mode when both keys are set (from .env, never committed), else the fake provider
+      # payments: Stripe TEST mode when STRIPE_SECRET_KEY is set (from .env, never committed), else the fake provider;
+      # the webhook secret is optional (without it the platform asks Stripe when the customer comes back)
       PLATFORM_PAYMENTS_PROVIDER: ${PLATFORM_PAYMENTS_PROVIDER:-auto}
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
@@ -165,6 +166,8 @@ services:
     restart: unless-stopped
     networks:
       - backend
+      # outbound only, to reach the payment provider (api.stripe.com); nothing else joins it
+      - egress
     depends_on:
       postgres:
         condition: service_healthy
@@ -449,3 +452,6 @@ networks:
   backend:
     driver: bridge
     internal: true
+  # Internet access for organization-service alone (Stripe API); no port, no other service
+  egress:
+    driver: bridge

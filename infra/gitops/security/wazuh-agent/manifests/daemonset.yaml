@@ -1,0 +1,116 @@
+# Story CYBER-633 - owner: Hiba
+# One Wazuh agent per EKS node (official image wazuh/wazuh-agent, same version as the manager).
+# CANNOT BE TESTED without the manager: WAZUH_MANAGER_SERVER is a placeholder until the Terraform output
+# nlb_dns_name exists. The pods reach the NLB from node addresses (VPC CNI), allowed by the NLB security group.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: wazuh-agent
+  labels:
+    app.kubernetes.io/name: wazuh-agent
+    app.kubernetes.io/part-of: tiko
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: wazuh-agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: wazuh-agent
+        app.kubernetes.io/part-of: tiko
+    spec:
+      serviceAccountName: wazuh-agent
+      automountServiceAccountToken: false
+      # Every node, including tainted node groups.
+      tolerations:
+        - operator: Exists
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: wazuh-agent
+          # 4.14.11, pinned by digest (multi-arch index).
+          image: docker.io/wazuh/wazuh-agent:4.14.11@sha256:24b5a0e2352e993ef2ef928c43964625dae12a3a39521feaefbffee419955554
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: WAZUH_MANAGER_SERVER
+              # REPLACE_ME: Terraform output nlb_dns_name of infra/terraform/modules/wazuh
+              # (internal-tiko-wazuh-nlb-<id>.elb.<region>.amazonaws.com).
+              value: REPLACE_ME_WAZUH_NLB_DNS_NAME
+            - name: WAZUH_MANAGER_PORT
+              value: "1514"
+            - name: WAZUH_REGISTRATION_PORT
+              value: "1515"
+            - name: WAZUH_AGENT_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: WAZUH_AGENT_GROUP
+              value: default
+            - name: WAZUH_REGISTRATION_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: wazuh-agent-enrollment
+                  key: password
+          # The s6 init of the official image runs as root; the host is only mounted read-only.
+          securityContext:
+            runAsUser: 0
+            privileged: false
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "/var/ossec/bin/wazuh-control status | grep -q 'wazuh-agentd is running'"]
+            initialDelaySeconds: 60
+            periodSeconds: 60
+            timeoutSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /wazuh-config-mount/etc/ossec.conf
+              subPath: ossec.conf
+              readOnly: true
+            # Agent key, kept on the node so a restarted pod does not enroll again (duplicate agents).
+            - name: client-keys
+              mountPath: /var/ossec/etc/client.keys
+            - name: host-etc
+              mountPath: /host/etc
+              readOnly: true
+            - name: host-usr-bin
+              mountPath: /host/usr/bin
+              readOnly: true
+            - name: host-usr-sbin
+              mountPath: /host/usr/sbin
+              readOnly: true
+            - name: host-var-log
+              mountPath: /host/var/log
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: wazuh-agent-config
+        - name: client-keys
+          hostPath:
+            path: /var/lib/wazuh-agent/client.keys
+            type: FileOrCreate
+        - name: host-etc
+          hostPath:
+            path: /etc
+            type: Directory
+        - name: host-usr-bin
+          hostPath:
+            path: /usr/bin
+            type: Directory
+        - name: host-usr-sbin
+          hostPath:
+            path: /usr/sbin
+            type: Directory
+        - name: host-var-log
+          hostPath:
+            path: /var/log
+            type: Directory

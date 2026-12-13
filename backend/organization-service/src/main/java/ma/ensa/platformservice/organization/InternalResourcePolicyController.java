@@ -72,7 +72,8 @@ public class InternalResourcePolicyController {
                     SELECT s.name, s.prefix, s.duration_minutes, COALESCE(s.active,true),
                            COALESCE(s.appointment_enabled,true), COALESCE(s.walk_in_enabled,true),
                            COALESCE(s.opens_at,o.workspace_opens_at), COALESCE(s.closes_at,o.workspace_closes_at), o.workspace_color,
-                           EXISTS (SELECT 1 FROM organization_counter c WHERE c.organization_id=o.id), s.opens_at IS NOT NULL
+                           EXISTS (SELECT 1 FROM organization_counter c WHERE c.organization_id=o.id), s.opens_at IS NOT NULL,
+                           s.slot_minutes, s.places_per_slot, COALESCE(s.booking_from_days, 0), COALESCE(s.booking_max_days, 30)
                     FROM organization o LEFT JOIN organization_service_definition s
                         ON s.organization_id=o.id AND s.queue_id=?
                     WHERE o.id=?
@@ -80,7 +81,9 @@ public class InternalResourcePolicyController {
                             row.getString(1), row.getString(2), row.getObject(3, Integer.class), row.getBoolean(4),
                             row.getBoolean(5), row.getBoolean(6), row.getObject(7, LocalTime.class).toString(),
                             row.getObject(8, LocalTime.class).toString(), row.getString(9),
-                            stations, row.getBoolean(10), row.getBoolean(11))).optional().orElseGet(QueueServicePolicy::legacy);
+                            stations, row.getBoolean(10), row.getBoolean(11),
+                            new QueueServicePolicy.BookingRules(row.getObject(12, Integer.class), row.getObject(13, Integer.class),
+                                    row.getInt(14), row.getInt(15)))).optional().orElseGet(QueueServicePolicy::legacy);
         });
     }
 }

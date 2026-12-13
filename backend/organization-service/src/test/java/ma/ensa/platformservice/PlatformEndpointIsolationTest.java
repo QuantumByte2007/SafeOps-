@@ -183,7 +183,8 @@ class PlatformEndpointIsolationTest extends PlatformIntegrationTest {
     static final Map<String, Function<Org, MockHttpServletRequestBuilder>> SIGNUP_CASES = Map.of(
             "GET /api/platform/signup/{signupId}", o -> get("/api/platform/signup/" + o.signup()),
             "GET /api/platform/signup/{signupId}/emails", o -> get("/api/platform/signup/" + o.signup() + "/emails"),
-            "POST /api/platform/signup/{signupId}/checkout", o -> post("/api/platform/signup/" + o.signup() + "/checkout"));
+            "POST /api/platform/signup/{signupId}/checkout", o -> post("/api/platform/signup/" + o.signup() + "/checkout"),
+            "POST /api/platform/signup/{signupId}/checkout/confirm", o -> post("/api/platform/signup/" + o.signup() + "/checkout/confirm"));
 
     @Autowired
     @Qualifier("requestMappingHandlerMapping")

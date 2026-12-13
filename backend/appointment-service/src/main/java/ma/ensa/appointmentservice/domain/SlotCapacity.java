@@ -33,7 +33,7 @@ public class SlotCapacity {
     }
 
     List<SharedBookingCapacity.Booking> workload(BookingQueueClient.BookingQueue queue, Instant from, Instant to) {
-        if (queue.capacity().isEmpty()) {
+        if (queue.capacity().isEmpty() || queue.placesPerSlot() != null) {
             return appointments.findByQueueIdAndStatusAndStartsAtGreaterThanEqualAndStartsAtLessThan(
                     queue.id(), AppointmentStatus.BOOKED, from.minusSeconds(240 * 60L), to)
                     .stream().map(SlotCapacity::capacityBooking).toList();
@@ -52,6 +52,13 @@ public class SlotCapacity {
     }
 
     boolean canFit(BookingQueueClient.BookingQueue queue, List<SharedBookingCapacity.Booking> booked, Instant startsAt) {
+        if (queue.placesPerSlot() != null) {
+            // the administrator's places per slot: that many appointments of this service start in the slot
+            Instant end = startsAt.plusSeconds(queue.slot() * 60L);
+            long taken = booked.stream().filter(row -> queue.id().equals(row.queueId())
+                    && !row.window().start().isBefore(startsAt) && row.window().start().isBefore(end)).count();
+            return taken < queue.placesPerSlot();
+        }
         var candidate = new SharedBookingCapacity.Booking(queue.id(),
                 new Window(startsAt, startsAt.plusSeconds(queue.duration() * 60L)));
         return SharedBookingCapacity.fits(queue.capacity(), booked, candidate);
@@ -59,10 +66,36 @@ public class SlotCapacity {
 
     void reserve(BookingQueueClient.BookingQueue queue, Instant startsAt) { reserve(queue, startsAt, null); }
 
+    /**
+     * One appointment a day per customer for the same service of the organization: another one that
+     * day (any not cancelled: booked, completed or missed) refuses the booking or the move. The customer
+     * is the citizen account or the e-mail address; a staff booking with neither is not checked. Runs
+     * after {@link #reserve}, under the organization's lock, so two requests cannot both pass.
+     */
+    void requireOnlyOneThatDay(BookingQueueClient.BookingQueue queue, Instant startsAt, String ownerSubject, String email,
+                               java.util.UUID exclude) {
+        String owner = ownerSubject == null || ownerSubject.isBlank() ? null : ownerSubject;
+        String address = email == null || email.isBlank() ? null : email.strip();
+        if (owner == null && address == null) return;
+        var zone = ma.ensa.tiko.context.TikoTime.ZONE;
+        var day = startsAt.atZone(zone).toLocalDate();
+        Long others = jdbc.queryForObject("""
+                SELECT count(*) FROM appointment
+                WHERE organization_id = ? AND queue_id = ? AND status <> 'CANCELLED'
+                  AND starts_at >= ? AND starts_at < ? AND id IS DISTINCT FROM CAST(? AS uuid)
+                  AND (owner_subject = CAST(? AS varchar) OR lower(customer_email) = lower(CAST(? AS varchar)))""", Long.class,
+                queue.organizationId(), queue.id(),
+                java.sql.Timestamp.from(day.atStartOfDay(zone).toInstant()), java.sql.Timestamp.from(day.plusDays(1).atStartOfDay(zone).toInstant()),
+                exclude == null ? null : exclude.toString(), owner, address);
+        if (others != null && others > 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "ALREADY_BOOKED_THAT_DAY");
+        }
+    }
+
     void reserve(BookingQueueClient.BookingQueue queue, Instant startsAt, java.util.UUID exclude) {
         jdbc.query("select pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> {}, queue.organizationId());
-        var day = startsAt.atZone(java.time.ZoneId.of("Africa/Casablanca")).toLocalDate();
-        var zone = java.time.ZoneId.of("Africa/Casablanca");
+        var day = startsAt.atZone(ma.ensa.tiko.context.TikoTime.ZONE).toLocalDate();
+        var zone = ma.ensa.tiko.context.TikoTime.ZONE;
         var bookings = workload(queue, day.atStartOfDay(zone).toInstant(), day.plusDays(1).atStartOfDay(zone).toInstant());
         if (!canFit(queue, bookings.stream().filter(booking -> exclude == null || !exclude.equals(booking.id())).toList(), startsAt)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "SLOT_UNAVAILABLE");

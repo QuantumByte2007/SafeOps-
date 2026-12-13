@@ -7,6 +7,7 @@ import ma.ensa.platformservice.billing.Invoices;
 import ma.ensa.platformservice.billing.Invoices.Invoice;
 import ma.ensa.platformservice.billing.Payments;
 import ma.ensa.platformservice.billing.Platform;
+import ma.ensa.platformservice.billing.WebhookService;
 import ma.ensa.platformservice.billing.provider.PaymentProvider;
 import ma.ensa.platformservice.config.PlatformProperties;
 import ma.ensa.platformservice.email.EmailSender;
@@ -19,7 +20,9 @@ import ma.ensa.platformservice.signup.SignupDtos.SignupStatus;
 import ma.ensa.platformservice.web.ApiException;
 import ma.ensa.tiko.context.TenantContext;
 import ma.ensa.tiko.context.TenantDatabase;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -55,10 +58,12 @@ public class SignupService {
     private final Invoices invoices;
     private final Payments payments;
     private final PaymentProvider provider;
+    private final WebhookService providerEvents;
+    private final ObjectProvider<JavaMailSender> smtp;
 
     public SignupService(JdbcClient jdbc, TransactionTemplate tx, IdentityProvider identity, EmailSender email,
                          PlatformProperties properties, Clock clock, TenantDatabase tenants, Invoices invoices, Payments payments,
-                         PaymentProvider provider) {
+                         PaymentProvider provider, WebhookService providerEvents, ObjectProvider<JavaMailSender> smtp) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.identity = identity;
@@ -69,6 +74,8 @@ public class SignupService {
         this.invoices = invoices;
         this.payments = payments;
         this.provider = provider;
+        this.providerEvents = providerEvents;
+        this.smtp = smtp;
     }
 
     /** The platform acting inside one organization (row-level security lets it see that organization only). */
@@ -134,9 +141,18 @@ public class SignupService {
         return new SignupCreated(signupId, signupToken, organizationId, "PENDING_PAYMENT");
     }
 
-    /** Uses a verification token once; marks the membership and the account verified. */
-    public void verify(String token) {
-        tx.executeWithoutResult(status -> {
+    /** A signup session handed to the browser that opened the verification link. */
+    public record Resumed(UUID signupId, String signupToken) {
+    }
+
+    /**
+     * Uses a verification token once; marks the membership and the account verified. Answers a
+     * new signup session, so the link continues the signup wherever it is opened (another tab,
+     * another browser): holding the link proves the address, the session only lets that browser
+     * follow and pay this organization's signup.
+     */
+    public Resumed verify(String token) {
+        return tx.execute(status -> {
             OffsetDateTime now = OffsetDateTime.now(clock);
             String hash = Tokens.hash(token);
             // 1. redeem the secret: only the verification row with this hash is visible
@@ -147,13 +163,17 @@ public class SignupService {
                     .query().listOfRows().stream().findFirst().orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST, "INVALID_TOKEN")));
             UUID organizationId = (UUID) row.get("organization_id");
             // 2. act inside that organization only
-            tenants.as(inside(organizationId), "", () -> {
+            return tenants.as(inside(organizationId), "", () -> {
                 jdbc.sql("UPDATE email_verification SET used_at = ? WHERE token_hash = ?").params(now, hash).update();
                 String subject = jdbc.sql("UPDATE membership SET email_verified = true WHERE id = ? RETURNING user_subject")
                         .param(row.get("membership_id")).query(String.class).single();
                 audit(organizationId, "Plateforme", "EMAIL_VERIFIED", "");
                 identity.markEmailVerified(subject);
-                return null;
+                UUID signupId = UUID.randomUUID();
+                String signupToken = Tokens.newToken();
+                jdbc.sql("INSERT INTO signup_session (id, organization_id, token_hash, expires_at) VALUES (?, ?, ?, ?)")
+                        .params(signupId, organizationId, Tokens.hash(signupToken), now.plus(SESSION_LIFETIME)).update();
+                return new Resumed(signupId, signupToken);
             });
         });
     }
@@ -171,10 +191,10 @@ public class SignupService {
                 .param(organizationId).query(Invoices::invoiceRow).single());
         return new SignupStatus(organizationId, (String) row.get("name"), (String) row.get("type"), (String) row.get("plan_code"),
                 (String) row.get("status"), (String) row.get("email"), (Boolean) row.get("email_verified"),
-                checkout(first, invoices.monthlyPrice((String) row.get("plan_code"))));
+                checkout(first, invoices.monthlyPrice((String) row.get("plan_code"))), provider.code());
     }
 
-    /** First month pro rata from the signup day (Africa/Casablanca) to the end of the month, then every 1st. */
+    /** First month pro rata from the signup day (UTC+0) to the end of the month, then every 1st. */
     static Checkout checkout(Invoice first, Integer monthlyPriceMinor) {
         LocalDate start = first.periodStart();
         return new Checkout(first.plan(), monthlyPriceMinor, first.amountMinor(), start, first.periodEnd(),
@@ -205,9 +225,23 @@ public class SignupService {
                 properties.publicUrl() + "/signup/activating", properties.publicUrl() + "/signup/payment");
     }
 
-    /** SIMULATED e-mail only: the unfinished signup may read the messages it was sent. */
+    /**
+     * The browser is back from the payment page: the platform asks the provider where the payment
+     * stands (the browser's word is never taken). Answers the organization's status afterwards.
+     */
+    public String confirmCheckout(UUID signupId, String signupToken) {
+        UUID organizationId = organizationOf(signupId, signupToken);
+        providerEvents.confirm(organizationId);
+        return tenants.as(inside(organizationId), "", () -> jdbc.sql("SELECT status FROM organization WHERE id = ?")
+                .param(organizationId).query(String.class).single());
+    }
+
+    /**
+     * SIMULATED e-mail only: the unfinished signup may read the messages it was sent. Once an SMTP
+     * server is configured the messages really leave, and the link must come from the mailbox.
+     */
     public List<OutboxMessage> outbox(UUID signupId, String signupToken) {
-        if (!properties.email().simulated()) {
+        if (!properties.email().simulated() || smtp.getIfAvailable() != null) {
             throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND");
         }
         UUID organizationId = organizationOf(signupId, signupToken);
