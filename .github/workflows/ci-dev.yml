@@ -9,6 +9,22 @@ on:
     branches:
       - main
       - feature1
+  workflow_dispatch:
+    inputs:
+      services:
+        description: "Microservices backend à construire (liste séparée par des virgules, vide = tous ceux du pom agrégateur)"
+        required: false
+        default: ""
+      frontend:
+        description: "Construire le frontend"
+        type: boolean
+        required: false
+        default: true
+      push_images:
+        description: "Pousser les images sur ghcr.io"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -17,7 +33,204 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Module partagé du pom agrégateur : ce n'est pas un microservice, il est construit à part
+  SHARED_MODULE: tiko-context
+
 jobs:
+  # =====================================================
+  # ÉTAPE 0 : quels modules faut-il construire ?
+  # La liste de référence des microservices est backend/pom.xml
+  # =====================================================
+  detect-changes:
+    name: detect-changes
+    runs-on: ubuntu-22.04
+    outputs:
+      # JSON, ex. '["queue-service","api-gateway"]'
+      backend_services: ${{ steps.decide.outputs.backend_services }}
+      backend_any: ${{ steps.decide.outputs.backend_any }}
+      frontend: ${{ steps.decide.outputs.frontend }}
+      publish: ${{ steps.decide.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Lire la liste des modules dans le pom agrégateur
+        id: modules
+        run: |
+          set -euo pipefail
+          mapfile -t ALL < <(sed -n 's:.*<module>\([^<]*\)</module>.*:\1:p' backend/pom.xml \
+            | sed 's/[[:space:]]//g' | sed '/^$/d')
+          if [ "${#ALL[@]}" -eq 0 ]; then
+            echo "::error file=backend/pom.xml::aucun <module> trouvé dans backend/pom.xml"
+            exit 1
+          fi
+
+          # Un module déclaré doit exister sur le disque
+          missing=0
+          for m in "${ALL[@]}"; do
+            if [ ! -f "backend/$m/pom.xml" ]; then
+              echo "::error file=backend/pom.xml::le module '$m' est déclaré mais backend/$m/pom.xml est introuvable"
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+          SERVICES=()
+          for m in "${ALL[@]}"; do
+            if [ "$m" != "$SHARED_MODULE" ]; then
+              SERVICES+=("$m")
+            fi
+          done
+
+          if [ "${#SERVICES[@]}" -eq 0 ]; then
+            services_json='[]'
+          else
+            services_json=$(printf '%s\n' "${SERVICES[@]}" | jq -R . | jq -cs .)
+          fi
+
+          {
+            echo "all=$(printf '%s\n' "${ALL[@]}" | jq -R . | jq -cs .)"
+            echo "services=$services_json"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "Modules déclarés : ${ALL[*]}"
+          echo "Microservices    : ${SERVICES[*]}"
+
+      - name: Vérifier que tout module backend modifié est déclaré dans le pom agrégateur
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          MODULES_JSON: ${{ steps.modules.outputs.all }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            pull_request) base="$BASE_SHA" ;;
+            push)         base="$BEFORE_SHA" ;;
+            *)            base="" ;;
+          esac
+
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+             || ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            echo "Pas de commit de base exploitable (nouvelle branche ou run manuel) : contrôle ignoré."
+            exit 0
+          fi
+
+          changed_dirs=$(git diff --name-only "$base" "$HEAD_SHA" -- backend/ \
+            | awk -F/ 'NF>2 {print $2}' | sort -u)
+
+          if [ -z "$changed_dirs" ]; then
+            echo "Aucun répertoire de module backend modifié."
+            exit 0
+          fi
+          echo "Répertoires backend modifiés : $(echo $changed_dirs)"
+
+          undeclared=""
+          for d in $changed_dirs; do
+            if ! jq -e --arg d "$d" 'index($d)' <<<"$MODULES_JSON" >/dev/null; then
+              undeclared="$undeclared $d"
+            fi
+          done
+
+          if [ -n "$undeclared" ]; then
+            echo "::error file=backend/pom.xml::module(s) modifié(s) mais absent(s) des <modules> de backend/pom.xml :$undeclared — ajoutez-les d'abord au pom agrégateur"
+            exit 1
+          fi
+          echo "Tous les modules modifiés sont déclarés dans backend/pom.xml."
+
+      - name: Générer la configuration paths-filter à partir du pom
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          SERVICES_JSON: ${{ steps.modules.outputs.services }}
+        run: |
+          set -euo pipefail
+          f=".github/paths-filter.generated.yml"
+          {
+            echo "frontend:"
+            echo "  - 'frontend/**'"
+            echo "  - '.github/workflows/ci-dev.yml'"
+            echo "backend_any:"
+            echo "  - 'backend/**'"
+            echo "  - 'Dockerfile'"
+            echo "  - '.github/workflows/ci-dev.yml'"
+          } > "$f"
+          while read -r s; do
+            {
+              echo "$s:"
+              echo "  - 'backend/$s/**'"
+              echo "  - 'backend/$SHARED_MODULE/**'"
+              echo "  - 'backend/pom.xml'"
+              echo "  - 'Dockerfile'"
+              echo "  - '.github/workflows/ci-dev.yml'"
+            } >> "$f"
+          done < <(jq -r '.[]' <<<"$SERVICES_JSON")
+          cat "$f"
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          filters: .github/paths-filter.generated.yml
+
+      - name: Déterminer le périmètre du build
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          ALL_SERVICES: ${{ steps.modules.outputs.services }}
+          CHANGED: ${{ steps.filter.outputs.changes }}
+          INPUT_SERVICES: ${{ inputs.services }}
+          INPUT_FRONTEND: ${{ inputs.frontend }}
+          INPUT_PUSH: ${{ inputs.push_images }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            if [ -n "$(printf '%s' "$INPUT_SERVICES" | tr -d '[:space:],')" ]; then
+              selected=$(printf '%s' "$INPUT_SERVICES" | tr ',' '\n' \
+                | sed 's/[[:space:]]//g' | sed '/^$/d' | jq -R . | jq -cs 'unique')
+              unknown=$(jq -r --argjson all "$ALL_SERVICES" \
+                '[.[] | select(IN($all[]) | not)] | join(" ")' <<<"$selected")
+              if [ -n "$unknown" ]; then
+                echo "::error::microservice(s) inconnu(s) : $unknown — ils doivent figurer dans les <modules> de backend/pom.xml"
+                exit 1
+              fi
+            else
+              selected="$ALL_SERVICES"
+            fi
+            frontend="${INPUT_FRONTEND:-true}"
+            publish="${INPUT_PUSH:-true}"
+          else
+            changed="${CHANGED:-[]}"
+            selected=$(jq -cn --argjson c "$changed" --argjson all "$ALL_SERVICES" \
+              '($c - ["frontend","backend_any"]) | map(select(IN($all[])))')
+            frontend=$(jq -r 'index("frontend") != null' <<<"$changed")
+            [ "$EVENT" = "push" ] && publish=true || publish=false
+          fi
+
+          backend_any=true
+          [ "$selected" = "[]" ] && backend_any=false
+
+          {
+            echo "backend_services=$selected"
+            echo "backend_any=$backend_any"
+            echo "frontend=$frontend"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Périmètre du build"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Évènement | \`$EVENT\` |"
+            echo "| Microservices | \`$selected\` |"
+            echo "| Frontend | \`$frontend\` |"
+            echo "| Push images | \`$publish\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # =====================================================
   # ÉTAPE 1 : contrôles sur le code source (en parallèle)
   # =====================================================
@@ -53,7 +266,10 @@ jobs:
           skip-dirs: "**/node_modules,**/target"
 
   sonar-job:
-    if: github.event_name == 'push'
+    needs: detect-changes
+    if: >-
+      github.event_name != 'pull_request' &&
+      needs.detect-changes.outputs.backend_any == 'true'
     name: sast-backend
     runs-on: ubuntu-22.04
     steps:
@@ -81,7 +297,10 @@ jobs:
             -Dsonar.exclusions=**/node_modules/**,**/target/**
 
   sonar-frontend:
-    if: github.event_name == 'push'
+    needs: detect-changes
+    if: >-
+      github.event_name != 'pull_request' &&
+      needs.detect-changes.outputs.frontend == 'true'
     name: sast-frontend
     runs-on: ubuntu-22.04
     steps:
@@ -108,6 +327,8 @@ jobs:
   # ÉTAPE 2 : build, scan d'image, SBOM, push
   # =====================================================
   shared-dependency:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.backend_any == 'true'
     name: context-dependency
     runs-on: ubuntu-22.04
     steps:
@@ -130,9 +351,20 @@ jobs:
           retention-days: 1
 
   backend:
-    needs: [shared-dependency, secrets-scan, fs-scan, sonar-job, sonar-frontend]
+    needs:
+      [
+        detect-changes,
+        shared-dependency,
+        secrets-scan,
+        fs-scan,
+        sonar-job,
+        sonar-frontend,
+      ]
     # Tourne si aucune dépendance n'a échoué (les jobs Sonar "skipped" sur les PR sont acceptés)
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
+    # et seulement pour les microservices réellement impactés
+    if: >-
+      ${{ !cancelled() && !contains(needs.*.result, 'failure') &&
+      needs.detect-changes.outputs.backend_services != '[]' }}
     name: backend-${{ matrix.service }}
     runs-on: ubuntu-22.04
     permissions:
@@ -141,18 +373,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service:
-          - api-gateway
-          - appointment-service
-          - notification-service
-          - estimation-service
-          - user-service
-          - ticket-service
-          - config-service
-          - eureka-server
-          - onboarding-service
-          - organization-service
-          - queue-service
+        service: ${{ fromJson(needs.detect-changes.outputs.backend_services) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -172,11 +393,11 @@ jobs:
         run: mvn -B -f backend/${{ matrix.service }}/pom.xml verify -DskipTests
 
       - name: Set up Docker Buildx
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -185,7 +406,7 @@ jobs:
 
       - name: set lower case owner and short sha
         id: lower
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
@@ -193,7 +414,7 @@ jobs:
           echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - name: Build image (local, for scanning)
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -207,7 +428,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
       - name: Trivy image scan
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           image-ref: scan-target:${{ matrix.service }}
@@ -216,15 +437,15 @@ jobs:
           exit-code: "1"
 
       - name: Generate SBOM (Syft)
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: anchore/sbom-action@v0
         with:
           image: scan-target:${{ matrix.service }}
           format: cyclonedx-json
-          artifact-name: sbom-${{ matrix.service }}-${{ steps.lower.outputs.sha }}.cdx.json
+          artifact-name: sbom-${{ matrix.service }}-${{ github.sha }}.cdx.json
 
       - name: Push Docker image
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -232,15 +453,17 @@ jobs:
           push: true
           build-args: |
             service=${{ matrix.service }}
-          tags: ghcr.io/${{ steps.lower.outputs.owner }}/safeops:${{ matrix.service }}-${{ steps.lower.outputs.sha }}
+          tags: ghcr.io/${{ steps.lower.outputs.owner }}/safeops:${{ matrix.service }}-${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha,scope=${{ matrix.service }}
 
   frontend:
-    needs: [secrets-scan, fs-scan, sonar-job, sonar-frontend]
-    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
+    needs: [detect-changes, secrets-scan, fs-scan, sonar-job, sonar-frontend]
+    if: >-
+      ${{ !cancelled() && !contains(needs.*.result, 'failure') &&
+      needs.detect-changes.outputs.frontend == 'true' }}
     name: frontend
     runs-on: ubuntu-22.04
     permissions:
@@ -271,11 +494,11 @@ jobs:
         working-directory: frontend
 
       - name: Set up Docker Buildx
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -284,7 +507,7 @@ jobs:
 
       - name: set lower case owner and short sha
         id: lower
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
@@ -292,7 +515,7 @@ jobs:
           echo "sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - name: Build image (local, for scanning)
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: docker/build-push-action@v7
         with:
           context: frontend
@@ -304,7 +527,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=frontend
 
       - name: Trivy image scan
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           image-ref: scan-target:frontend
@@ -313,7 +536,7 @@ jobs:
           exit-code: "1"
 
       - name: Generate SBOM (Syft)
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: anchore/sbom-action@v0
         with:
           image: scan-target:frontend
@@ -321,13 +544,13 @@ jobs:
           artifact-name: sbom-frontend-${{ steps.lower.outputs.sha }}.cdx.json
 
       - name: Push Docker image
-        if: github.event_name == 'push'
+        if: needs.detect-changes.outputs.publish == 'true'
         uses: docker/build-push-action@v7
         with:
           context: frontend
           file: frontend/Dockerfile
           push: true
-          tags: ghcr.io/${{ steps.lower.outputs.owner }}/safeops:frontend-${{ steps.lower.outputs.sha }}
+          tags: ghcr.io/${{ steps.lower.outputs.owner }}/safeops:frontend-${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
