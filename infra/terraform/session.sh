@@ -231,7 +231,7 @@ check() {
     printf '\nResources are still billed. Outside a session, delete them: bash infra/terraform/session.sh down\n'
     return 1
   fi
-  printf '\nNothing is billed by the hour any more. Only bootstrap remains.\n'
+  printf '\nNothing is billed by the hour any more. Only bootstrap and security remain.\n'
 }
 
 work=$(mktemp -d)

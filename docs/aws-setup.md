@@ -59,6 +59,14 @@ rapport : une clé longue durée reste valable tant qu'on ne la supprime pas.
 d'alerte, puis remettre le montant réel et appliquer de nouveau. AWS évalue les budgets quelques fois
 par jour : l'e-mail peut mettre plusieurs heures à arriver.
 
+## Audit (A2-6)
+
+- Le trail CloudTrail `tiko-audit` (`infra/terraform/security`) enregistre qui a fait quoi dans le compte, toutes régions
+  comprises, et les accès aux fichiers d'état Terraform.
+- Les journaux sont signés, chiffrés et gardés 365 jours dans un bucket privé. Sans ce trail, AWS ne montre que les
+  90 derniers jours.
+- Pas de GuardDuty : le compte le refuse. C'est un écart à citer dans le rapport.
+
 ## Tags
 
 Posés sur toutes les ressources par `default_tags` du fournisseur AWS, dans chaque racine :
@@ -71,11 +79,12 @@ Posés sur toutes les ressources par `default_tags` du fournisseur AWS, dans cha
 
 ## Socle permanent
 
-Ces ressources de `bootstrap` restent quand l'environnement est détruit (A2-9) :
+Ces ressources de `bootstrap` et de `security` restent quand l'environnement est détruit (A2-9) :
 
 | Ressource | Pourquoi elle reste | Coût |
 |---|---|---|
 | Bucket S3 de l'état Terraform | il contient l'état de toutes les autres racines | stockage de quelques Ko |
 | Clé KMS de l'état | elle chiffre ce bucket | facturée au mois |
 | Zone DNS Route 53 (si `domain_name` est renseigné) | recréée, elle changerait de serveurs de noms et casserait la délégation chez le registraire | 0,50 USD par mois |
+| Trail CloudTrail, son bucket et sa clé KMS (`security`) | il doit tracer aussi la création et la destruction de l'environnement | environ 1 USD par mois (clé KMS) |
 | Budget `tiko-monthly` | il doit surveiller toutes les sessions | gratuit (budget sans action automatique) |

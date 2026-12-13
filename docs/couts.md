@@ -2,7 +2,7 @@
 
 Livrable de A2-9 (CYBER-590), story CLOUD-US2 (CYBER-624).
 
-L'environnement est créé pour une session, puis détruit. Seul `bootstrap` reste.
+L'environnement est créé pour une session, puis détruit. Seuls `bootstrap` et `security` restent.
 
 ## Coût d'une session
 
@@ -44,6 +44,7 @@ Pas encore créés, à ajouter plus tard :
 | Wazuh sur `m7i-flex.large` avec 50 Go de disque | 0,107 |
 
 `bootstrap` coûte environ 1 USD par mois (clé KMS), plus 0,50 avec la zone DNS. Le certificat est gratuit.
+`security` (audit) coûte environ 1 USD par mois (clé KMS).
 
 ## Avant la première session
 

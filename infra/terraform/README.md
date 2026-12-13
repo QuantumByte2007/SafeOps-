@@ -12,7 +12,7 @@ Created for jury sessions and destroyed afterwards to control cost.
 ## Layout
 Each folder is one Terraform root. See its README for scope and linked Jira tickets.
 Order of creation: bootstrap (budget alerts first, then the state bucket), network, platform, data,
-edge, gitops, security, wazuh. Everything but bootstrap is destroyed after each session.
+edge, gitops, security, wazuh. Everything but bootstrap and security is destroyed after each session.
 `session.sh up` and `session.sh down` create and destroy network, platform, data, edge and gitops in the right order, and
 `session.sh check` lists what is billed: see `docs/couts.md`. A new root must be added to its `roots` list and to `up`.
 The other roots share the backend settings in `backend.hcl` (git-ignored), written from the
