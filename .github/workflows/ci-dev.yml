@@ -4,11 +4,11 @@ on:
   push:
     branches:
       - main
-      - feature1
+      - develop
   pull_request:
     branches:
       - main
-      - feature1
+      - develop
   workflow_dispatch:
     inputs:
       services:
@@ -264,6 +264,8 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           skip-dirs: "**/node_modules,**/target"
+          # Documented exceptions, each with a reason and a review date
+          trivyignores: .trivyignore.yaml
 
   sonar-job:
     needs: detect-changes
