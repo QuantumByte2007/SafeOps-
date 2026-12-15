@@ -292,7 +292,7 @@ jobs:
         run: |
           mvn -B -f backend/pom.xml test-compile \
             org.sonarsource.scanner.maven:sonar-maven-plugin:sonar \
-            -Dsonar.organization=quantumbyte2007 \
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION || 'quantumbyte2007' }} \
             -Dsonar.projectKey=QuantumByte2007_SafeOps \
             -Dsonar.maven.scanAll=true \
             -Dsonar.qualitygate.wait=true \
@@ -318,7 +318,7 @@ jobs:
         with:
           projectBaseDir: frontend
           args: >
-            -Dsonar.organization=quantumbyte2007
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION || 'quantumbyte2007' }}
             -Dsonar.projectKey=QuantumByte2007_SafeOps_frontend
             -Dsonar.sources=src
             -Dsonar.tests=tests
