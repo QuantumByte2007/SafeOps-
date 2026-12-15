@@ -3,11 +3,11 @@
 Budget alerts, remote state (S3 + locking) and the rights of the CI. Created first, by hand once,
 then managed by Terraform. Never destroyed with the rest of the environment.
 
-Jira: CYBER-624, CYBER-623 (DNS zone and certificate), A2-1, A2-2, A2-4
+Jira: CYBER-624, CYBER-623 (DNS zone and certificate), CYBER-634 (sending domain), A2-1, A2-2, A2-4
 
 Status: applied on 2026-12-12. Rights of the CI (A2-4): an IAM user with an access key instead of the OIDC role,
-because the project account has no "Identity providers" page. DNS zone and certificate: not created yet, the domain is
-not bought.
+because the project account has no "Identity providers" page. DNS zone and certificate: active since 2026-12-13.
+Sending domain: written, not applied yet.
 
 ## What it creates
 
@@ -22,6 +22,8 @@ not bought.
   name servers, which would break the delegation at the registrar. `prevent_destroy` is on.
 - With the zone, the free public certificate of the domain and of `*.<domain>` (ACM), and its validation record. Issued
   once here, so that a session never waits for the DNS.
+- With the zone, the domain in Amazon SES and its 3 DKIM records, so that the platform can send e-mails from
+  `no-reply@<domain>`. The SMTP user is not managed here: see `docs/aws-setup.md`.
 - Policy `tiko-ecr-push`, attached to the existing IAM user of GitHub Actions (`ci_user_name`): push images to
   the `tiko/*` repositories, nothing else. The user and its key are not managed here, so that the key is never in
   the state. See `docs/aws-setup.md`.
@@ -70,8 +72,10 @@ aws acm list-certificates --query 'CertificateSummaryList[].[DomainName,Status]'
 
 - A2-1: with `monthly_budget_usd = 1`, the alert e-mail arrives (AWS evaluates budgets a few times a
   day). Set the real amount back afterwards.
-- CYBER-623, A2-4: `terraform test`, without AWS account. On AWS: the CI pushes an image to `tiko/api-gateway`, and
+- CYBER-623, CYBER-634, A2-4: `terraform test`, without AWS account. On AWS: the CI pushes an image to `tiko/api-gateway`, and
   `aws eks list-clusters` with the same key is refused.
+- CYBER-634, on AWS: `aws sesv2 get-email-identity --email-identity <domain> --query VerificationStatus` answers
+  `SUCCESS`.
 - A2-2: the bucket holds `network/terraform.tfstate` once the network root is applied. While a
   `terraform apply` waits for its confirmation in one terminal, a `terraform plan` of the same root in
   another terminal fails with "Error acquiring the state lock".

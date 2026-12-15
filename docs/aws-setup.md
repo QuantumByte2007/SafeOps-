@@ -59,6 +59,21 @@ rapport : une clé longue durée reste valable tant qu'on ne la supprime pas.
 d'alerte, puis remettre le montant réel et appliquer de nouveau. AWS évalue les budgets quelques fois
 par jour : l'e-mail peut mettre plusieurs heures à arriver.
 
+## E-mails (CYBER-634)
+
+Sur AWS, Amazon SES remplace Mailpit. En local, Mailpit reste utilisé.
+
+1. `infra/terraform/bootstrap/ses.tf` déclare le domaine dans SES et pose ses 3 enregistrements DKIM dans la zone DNS.
+   AWS vérifie ensuite le domaine tout seul, en 72 heures au plus.
+2. Créer l'utilisateur SMTP à la main : console SES > **SMTP settings** > **Create SMTP credentials**, nom
+   `tiko-ses-smtp`. Le mot de passe n'est affiché qu'une fois. Il ne passe ni par Git, ni par l'état Terraform.
+3. Ranger les deux valeurs dans le secret `tiko/production/ses`, sous `TIKO_SMTP_USER` et `TIKO_SMTP_PASSWORD`
+   (CYBER-626).
+
+**Sandbox :** tant qu'AWS n'a pas accepté la demande de sortie, le compte envoie 200 e-mails par jour, et seulement vers
+des adresses vérifiées. Pour une démonstration : console SES > **Identities** > **Create identity** > **Email address**,
+pour chaque destinataire.
+
 ## Audit (A2-6)
 
 - Le trail CloudTrail `tiko-audit` (`infra/terraform/security`) enregistre qui a fait quoi dans le compte, toutes régions
@@ -86,5 +101,6 @@ Ces ressources de `bootstrap` et de `security` restent quand l'environnement est
 | Bucket S3 de l'état Terraform | il contient l'état de toutes les autres racines | stockage de quelques Ko |
 | Clé KMS de l'état | elle chiffre ce bucket | facturée au mois |
 | Zone DNS Route 53 (si `domain_name` est renseigné) | recréée, elle changerait de serveurs de noms et casserait la délégation chez le registraire | 0,50 USD par mois |
+| Domaine d'envoi SES et ses enregistrements DKIM | recréé, il faudrait attendre de nouveau sa vérification | gratuit (seuls les e-mails envoyés sont facturés) |
 | Trail CloudTrail, son bucket et sa clé KMS (`security`) | il doit tracer aussi la création et la destruction de l'environnement | environ 1 USD par mois (clé KMS) |
 | Budget `tiko-monthly` | il doit surveiller toutes les sessions | gratuit (budget sans action automatique) |
