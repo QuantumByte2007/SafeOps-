@@ -26,7 +26,7 @@ run "no_domain_no_dns" {
   command = plan
   variables { domain_name = "" }
   assert {
-    condition     = length(aws_route53_zone.main) + length(aws_acm_certificate.main) + length(aws_route53_record.certificate_validation) + length(aws_sesv2_email_identity.main) + length(aws_route53_record.ses_dkim) == 0
+    condition     = length(aws_route53_zone.main) + length(aws_acm_certificate.main) + length(aws_route53_record.certificate_validation) + length(aws_sesv2_email_identity.main) + length(aws_route53_record.ses_dkim) + length(aws_route53_record.dmarc) == 0
     error_message = "nothing about the domain must be created before it is bought"
   }
 }
@@ -56,5 +56,9 @@ run "ses_signs_with_the_domain" {
       "t3._domainkey.example.com" = "t3.dkim.amazonses.com"
     }
     error_message = "the 3 DKIM records are wrong: SES would never verify the domain"
+  }
+  assert {
+    condition     = aws_route53_record.dmarc[0].name == "_dmarc.example.com" && aws_route53_record.dmarc[0].type == "TXT" && one(aws_route53_record.dmarc[0].records) == "v=DMARC1; p=none"
+    error_message = "the DMARC record is wrong: receivers would not know the policy of the domain"
   }
 }

@@ -24,3 +24,15 @@ resource "aws_route53_record" "ses_dkim" {
   records = ["${aws_sesv2_email_identity.main[0].dkim_signing_attributes[0].tokens[count.index]}.dkim.amazonses.com"]
   ttl     = 300
 }
+
+# DMARC: tells the receiving servers what to do with a message that claims to come from the domain but is not
+# signed by it. p=none first: nothing is refused while we check that every e-mail passes, then p=quarantine.
+resource "aws_route53_record" "dmarc" {
+  count = var.domain_name == "" ? 0 : 1
+
+  zone_id = aws_route53_zone.main[0].zone_id
+  name    = "_dmarc.${var.domain_name}"
+  type    = "TXT"
+  records = ["v=DMARC1; p=none"]
+  ttl     = 300
+}

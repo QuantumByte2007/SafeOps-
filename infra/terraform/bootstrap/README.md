@@ -22,8 +22,8 @@ Sending domain: written, not applied yet.
   name servers, which would break the delegation at the registrar. `prevent_destroy` is on.
 - With the zone, the free public certificate of the domain and of `*.<domain>` (ACM), and its validation record. Issued
   once here, so that a session never waits for the DNS.
-- With the zone, the domain in Amazon SES and its 3 DKIM records, so that the platform can send e-mails from
-  `no-reply@<domain>`. The SMTP user is not managed here: see `docs/aws-setup.md`.
+- With the zone, the domain in Amazon SES, its 3 DKIM records and a DMARC record (`p=none` for now), so that the
+  platform can send e-mails from `no-reply@<domain>`. The SMTP user is not managed here: see `docs/aws-setup.md`.
 - Policy `tiko-ecr-push`, attached to the existing IAM user of GitHub Actions (`ci_user_name`): push images to
   the `tiko/*` repositories, nothing else. The user and its key are not managed here, so that the key is never in
   the state. See `docs/aws-setup.md`.
@@ -75,7 +75,7 @@ aws acm list-certificates --query 'CertificateSummaryList[].[DomainName,Status]'
 - CYBER-623, CYBER-634, A2-4: `terraform test`, without AWS account. On AWS: the CI pushes an image to `tiko/api-gateway`, and
   `aws eks list-clusters` with the same key is refused.
 - CYBER-634, on AWS: `aws sesv2 get-email-identity --email-identity <domain> --query VerificationStatus` answers
-  `SUCCESS`.
+  `SUCCESS`, and a test e-mail shows `dkim=pass` and `dmarc=pass` (`docs/aws-setup.md`, E-mails).
 - A2-2: the bucket holds `network/terraform.tfstate` once the network root is applied. While a
   `terraform apply` waits for its confirmation in one terminal, a `terraform plan` of the same root in
   another terminal fails with "Error acquiring the state lock".

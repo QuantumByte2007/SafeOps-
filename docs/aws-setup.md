@@ -61,18 +61,73 @@ par jour : l'e-mail peut mettre plusieurs heures à arriver.
 
 ## E-mails (CYBER-634)
 
-Sur AWS, Amazon SES remplace Mailpit. En local, Mailpit reste utilisé.
+Sur AWS, Amazon SES remplace Mailpit. En local, Mailpit reste utilisé. Organization Service et Keycloak envoient
+tous les deux depuis `no-reply@maw3id.lat` (`TIKO_MAIL_FROM`), par SMTP sur le port 587 avec STARTTLS.
 
-1. `infra/terraform/bootstrap/ses.tf` déclare le domaine dans SES et pose ses 3 enregistrements DKIM dans la zone DNS.
-   AWS vérifie ensuite le domaine tout seul, en 72 heures au plus.
-2. Créer l'utilisateur SMTP à la main : console SES > **SMTP settings** > **Create SMTP credentials**, nom
-   `tiko-ses-smtp`. Le mot de passe n'est affiché qu'une fois. Il ne passe ni par Git, ni par l'état Terraform.
-3. Ranger les deux valeurs dans le secret `tiko/production/ses`, sous `TIKO_SMTP_USER` et `TIKO_SMTP_PASSWORD`
-   (CYBER-626).
+Ce que fait Terraform (`infra/terraform/bootstrap/ses.tf`) :
+
+- le domaine dans SES, signé en DKIM avec une clé de 2048 bits, et ses 3 enregistrements DKIM dans la zone DNS ;
+- l'enregistrement DMARC `_dmarc.<domaine>` en `p=none` : rien n'est refusé tant qu'on vérifie que tous les e-mails
+  passent. Ensuite, passer à `p=quarantine` pour que personne ne puisse envoyer en se faisant passer pour le domaine.
+
+L'utilisateur SMTP n'est pas dans Terraform : son mot de passe se retrouverait dans l'état.
+
+### Mise en place, une seule fois
+
+1. Appliquer `bootstrap` : le plan doit annoncer 5 ressources à ajouter (le domaine, 3 DKIM, DMARC) et rien d'autre.
+2. Attendre la vérification du domaine, quelques minutes en général, 72 heures au plus :
+   `aws sesv2 get-email-identity --email-identity maw3id.lat --query VerificationStatus` doit répondre `SUCCESS`.
+3. Créer l'utilisateur SMTP : console SES > **SMTP settings** > **Create SMTP credentials**, nom `tiko-ses-smtp`.
+   Le mot de passe n'est affiché qu'une fois : garder la page ouverte jusqu'à l'étape 5.
+4. Restreindre ses droits. La console le met dans le groupe `AWSSESSendingGroupDoNotRename`, dont la politique
+   `AmazonSesSendingAccess` permet d'envoyer depuis n'importe quelle adresse du compte. Ce groupe est géré par AWS : ne
+   pas y toucher. Ajouter plutôt un refus sur l'utilisateur lui-même, un refus l'emportant toujours sur une
+   autorisation : IAM > **Users** > `tiko-ses-smtp` > **Add permissions** > **Create inline policy** > JSON, nom
+   `tiko-only-no-reply` :
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [{
+       "Effect": "Deny",
+       "Action": ["ses:SendEmail", "ses:SendRawEmail"],
+       "Resource": "*",
+       "Condition": {"StringNotEquals": {"ses:FromAddress": "no-reply@maw3id.lat"}}
+     }]
+   }
+   ```
+
+5. Ranger les deux valeurs dans le secret existant, sans passer par un terminal, un fichier ou une messagerie :
+   console Secrets Manager > `tiko/production/ses` > **Retrieve secret value** > **Edit**, remplir `TIKO_SMTP_USER`
+   et `TIKO_SMTP_PASSWORD`, **Save**. AWS garde l'ancienne version vide en `AWSPREVIOUS` ; `session.sh` trouve toujours
+   une seule version courante. Fermer ensuite la page de l'étape 3.
+6. Si `infra/secrets/initialize.py` est relancé plus tard, ce sera avec `--mail ses` : sinon il refuse, car il trouve
+   des identifiants alors qu'il attend un envoi désactivé.
 
 **Sandbox :** tant qu'AWS n'a pas accepté la demande de sortie, le compte envoie 200 e-mails par jour, et seulement vers
 des adresses vérifiées. Pour une démonstration : console SES > **Identities** > **Create identity** > **Email address**,
-pour chaque destinataire.
+pour chaque destinataire. Les adresses restent dans la console, jamais dans Git.
+
+### Vérifier
+
+- Le domaine, sans cluster : envoyer un e-mail à une adresse vérifiée avec sa propre session AWS.
+
+  ```powershell
+  aws sesv2 send-email --profile tiko --from-email-address no-reply@maw3id.lat --destination "ToAddresses=<adresse vérifiée>" --content "Simple={Subject={Data=Test Tiko},Body={Text={Data=Test SES}}}"
+  ```
+
+  Dans le message reçu, l'en-tête `Authentication-Results` doit montrer `dkim=pass` et `dmarc=pass`.
+- Le refus de l'étape 4, sans rien envoyer : le simulateur IAM doit répondre `allowed` pour `no-reply@maw3id.lat`
+  et `explicitDeny` pour une autre adresse.
+
+  ```powershell
+  $user = aws iam get-user --profile tiko --user-name tiko-ses-smtp --query User.Arn --output text
+  foreach ($from in "no-reply@maw3id.lat", "autre@maw3id.lat") { aws iam simulate-principal-policy --profile tiko --policy-source-arn $user --action-names ses:SendRawEmail --context-entries "ContextKeyName=ses:FromAddress,ContextKeyValues=$from,ContextKeyType=string" "ContextKeyName=aws:RequestedRegion,ContextKeyValues=eu-north-1,ContextKeyType=string" --query "EvaluationResults[0].EvalDecision" --output text }
+  ```
+
+- Les identifiants SMTP, pendant une session : une invitation d'Organization Service ou un e-mail de vérification de
+  Keycloak arrive au destinataire vérifié. Si SES répond « not authorized », c'est la condition de l'étape 4 : la
+  supprimer et le signaler.
 
 ## Audit (A2-6)
 
