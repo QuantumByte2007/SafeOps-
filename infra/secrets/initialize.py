@@ -37,6 +37,8 @@ APPLICATION_KEYS = {
     "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET",
 }
 SMTP_KEYS = {"TIKO_SMTP_USER", "TIKO_SMTP_PASSWORD"}
+# RABBITMQ_USER is stored and checked (always "tiko") but not mapped: the in-cluster broker user is fixed in the manifests
+MAPPED_APPLICATION_KEYS = APPLICATION_KEYS - {"RABBITMQ_USER"}
 DB_PROPERTIES = {"engine", "host", "port", "dbname", "username", "password"}
 ROOT = Path(__file__).resolve().parents[2]
 MAPPING = ROOT / "infra/gitops/apps/tiko/overlays/prod/external-secret.yaml"
@@ -60,7 +62,8 @@ def mapping_contract(path=MAPPING):
         remote = item["remoteRef"]
         target = item["secretKey"]
         database_targets = {"PLATFORM": "platform", "QUEUE": "queue", "APPOINTMENTS": "appointments", "KEYCLOAK": "keycloak"}
-        expected = {key: (APPLICATION, key) for key in APPLICATION_KEYS}
+        expected = {key: (APPLICATION, key) for key in MAPPED_APPLICATION_KEYS}
+        expected["DB_HOST"] = ("tiko/db/platform", "host")  # RDS address, the services build their JDBC URL from it
         expected.update({key: (SMTP, key) for key in SMTP_KEYS})
         for prefix, database in database_targets.items():
             expected[prefix + "_DB_USER"] = ("tiko/db/" + database, "username")
@@ -71,9 +74,10 @@ def mapping_contract(path=MAPPING):
         targets.append(item["secretKey"])
     require(len(targets) == len(set(targets)) == 19, "ExternalSecret target contract changed.")
     require(set(grouped) == set(EXPECTED_ARNS), "ExternalSecret container contract changed.")
-    require(grouped[APPLICATION] == APPLICATION_KEYS and grouped[SMTP] == SMTP_KEYS,
+    require(grouped[APPLICATION] == MAPPED_APPLICATION_KEYS and grouped[SMTP] == SMTP_KEYS,
             "Operator JSON property contract changed.")
-    require(all(grouped[name] == {"username", "password"} for name in grouped if "/db/" in name),
+    require(all(grouped[name] == {"username", "password"} | ({"host"} if name == "tiko/db/platform" else set())
+                for name in grouped if "/db/" in name),
             "Database JSON property contract changed.")
     return grouped
 

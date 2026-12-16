@@ -119,7 +119,7 @@ class InitializationTests(unittest.TestCase):
 
     def test_actual_manifest_has_exact_json_properties(self):
         mapping = init.mapping_contract()
-        self.assertEqual(mapping[init.APPLICATION], init.APPLICATION_KEYS)
+        self.assertEqual(mapping[init.APPLICATION], init.MAPPED_APPLICATION_KEYS)  # RABBITMQ_USER is stored but not mapped
         self.assertEqual(mapping[init.SMTP], init.SMTP_KEYS)
         self.assertEqual(sum(map(len, mapping.values())), 19)
 
