@@ -28,10 +28,11 @@ class DemoContractTests(unittest.TestCase):
         spec=importlib.util.spec_from_file_location('initializer_contract',ROOT/'infra/secrets/initialize.py')
         cls.init=importlib.util.module_from_spec(spec);spec.loader.exec_module(cls.init)
 
-    def test_demo_reuses_the_same_twenty_bindings_and_has_no_plaintext_secret(self):
+    def test_demo_reuses_the_same_nineteen_bindings_and_has_no_plaintext_secret(self):
         source=find(self.prod,'ExternalSecret','tiko-secrets')['spec']['data']
         self.assertEqual(source,find(self.demo,'ExternalSecret','tiko-secrets')['spec']['data'])
-        self.assertEqual(len(source),20)  # 19 + DB_HOST, from which the services build their JDBC URL
+        # DB_HOST (RDS address) replaces RABBITMQ_USER: the broker user is fixed to tiko in the manifests
+        self.assertEqual(len(source),19)
         self.assertFalse(any(d['kind']=='Secret' for d in self.demo))
         required=set()
         def visit(value):

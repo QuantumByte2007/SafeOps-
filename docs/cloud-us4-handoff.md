@@ -26,13 +26,14 @@ for the axis 5 confirmation still required.
 
 ## Secret contract
 
-There are 35 JSON properties across six AWS containers and 20 explicit
-ExternalSecret mappings (the 20th, `DB_HOST`, is the RDS address). Values are not listed here.
+There are 35 JSON properties across six AWS containers and 19 explicit
+ExternalSecret mappings. `DB_HOST` (the RDS address) is mapped; `RABBITMQ_USER` is not,
+the broker user is fixed to `tiko` in the manifests. Values are not listed here.
 
 | Source | Properties and initialization | Consumers |
 | --- | --- | --- |
 | application | `TIKO_CONTEXT_KEY`, `KC_ADMIN_PASSWORD`, `PROVIDER_CLIENT_SECRET`, `PLATFORM_CLIENT_SECRET`: generated 256-bit values; `KC_ADMIN`: bootstrap username | Nine backends; Keycloak bootstrap; gateway and organization OIDC clients |
-| application | `RABBITMQ_USER`, `RABBITMQ_PASSWORD`: matching in-cluster username and generated password in demo | Broker and message-consuming services |
+| application | `RABBITMQ_USER`, `RABBITMQ_PASSWORD`: matching in-cluster username and generated password in demo | Broker and message-consuming services (`RABBITMQ_USER` checked by the initializer, not mapped) |
 | application | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`: optional integration values, empty when disabled | Payment integration; deferred |
 | ses | `TIKO_SMTP_USER`, `TIKO_SMTP_PASSWORD`: optional administrator-supplied SMTP credentials, empty when disabled | Email and identity mail integration; deferred |
 | each of platform/queue/appointments/keycloak DB objects | `engine` (`postgres`), `host` (endpoint), `port` (JSON number), `dbname`, `username`, `password` | Respective database consumers and setup Job |

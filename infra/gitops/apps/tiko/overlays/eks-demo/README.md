@@ -15,7 +15,7 @@ Production integration settings stay in prod. This explicit overlay changes:
 | Public access | Existing HTTPS ALB ingress, approved domains/ACM still needed | Same existing public architecture |
 | Databases | Existing RDS setup Job, verify-full + public RDS CA | Same strengthened TLS |
 
-All 20 ExternalSecret mappings are inherited unchanged. The optional property
+All 19 ExternalSecret mappings are inherited unchanged. The optional property
 names must exist as empty strings when disabled, rather than be omitted. The
 five DB values (host included) remain the Job's responsibility; the complete ExternalSecret cannot
 be Ready until those exist. A context-only ESO test does not require this full overlay.

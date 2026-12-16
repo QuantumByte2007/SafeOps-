@@ -78,7 +78,9 @@ class ManifestContract(unittest.TestCase):
         providers=(TERRAFORM/'gitops/providers.tf').read_text()
         self.assertNotIn('data "aws_eks_cluster_auth"',providers)
         self.assertNotIn('token =',providers)
-        self.assertEqual(providers.count('command     = "aws"'),2)
+        # only the helm provider remains (helm 3: kubernetes = { exec = { ... } }), no kubernetes provider
+        self.assertNotIn('provider "kubernetes"',providers)
+        self.assertEqual(providers.count('command     = "aws"'),1)
 
     def test_application_configmap_key_references_survive_production_merge(self):
         config=next(d for d in self.docs if d.get('kind')=='ConfigMap' and d['metadata']['name']=='tiko-config')
@@ -234,6 +236,7 @@ fi
                                    ('condition=complete job/db-setup','gitops apply')]:
             with self.subTest(failure=failure):
                 self.env['FAIL_KUBECTL']=failure
+                (self.path/'calls').unlink(missing_ok=True)  # each case starts from an empty call log
                 result,calls=self.run_session('up')
                 self.assertNotEqual(result.returncode,0)
                 self.assertNotIn(next_stage,calls)
