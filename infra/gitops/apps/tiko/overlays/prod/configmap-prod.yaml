@@ -1,8 +1,9 @@
-$patch: replace
+# Merge production values into the named ConfigMap without replacing the resource identity.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: tiko-config
+  namespace: tiko
 data:
   # Public application addresses
   TIKO_PORTAL_HOST: "maw3id.lat"
