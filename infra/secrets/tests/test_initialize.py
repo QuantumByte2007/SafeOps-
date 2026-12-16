@@ -14,6 +14,7 @@ PATH = Path(__file__).resolve().parents[1] / "initialize.py"
 spec = importlib.util.spec_from_file_location("cloud_us4_initialize", PATH)
 init = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(init)
+init.use_account("111122223333")  # AWS documentation account: tests never depend on backend.hcl
 
 
 def options(**kwargs):

@@ -16,21 +16,47 @@ import uuid
 import warnings
 from pathlib import Path
 
-ACCOUNT = "824892928341"
 REGION = "eu-north-1"
-KEY_ID = "ee51c029-a22f-4cbf-8740-a7e592733604"
-KEY_ARN = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/{KEY_ID}"
 APPLICATION = "tiko/production/application"
 SMTP = "tiko/production/ses"
-ARN_PREFIX = f"arn:aws:secretsmanager:{REGION}:{ACCOUNT}:secret:"
-EXPECTED_ARNS = {
-    "tiko/db/platform": ARN_PREFIX + "tiko/db/platform-CcjZad",
-    "tiko/db/queue": ARN_PREFIX + "tiko/db/queue-LgTHGh",
-    "tiko/db/appointments": ARN_PREFIX + "tiko/db/appointments-CcjZad",
-    "tiko/db/keycloak": ARN_PREFIX + "tiko/db/keycloak-lpHJyk",
-    APPLICATION: ARN_PREFIX + "tiko/production/application-YpNfsl",
-    SMTP: ARN_PREFIX + "tiko/production/ses-WgPUeg",
+# Team rule: the account id and the KMS key id never live in Git. The account is read from the ignored
+# infra/terraform/backend.hcl (bucket tiko-tfstate-<account>); the key is resolved from KEY_ALIAS by preflight.
+BACKEND = Path(__file__).resolve().parents[2] / "infra/terraform/backend.hcl"
+KEY_ALIAS = "alias/tiko-data"
+# Suffixes AWS added to the six Phase 1 containers: the exact ARN still proves it is the same secret.
+SECRET_SUFFIXES = {
+    "tiko/db/platform": "CcjZad",
+    "tiko/db/queue": "LgTHGh",
+    "tiko/db/appointments": "CcjZad",
+    "tiko/db/keycloak": "lpHJyk",
+    APPLICATION: "YpNfsl",
+    SMTP: "WgPUeg",
 }
+EXPECTED_ARNS = {}
+
+
+def local_account(path=BACKEND):
+    """Account named by the ignored backend.hcl, or "" when it is absent (offline plan, unit tests)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    match = re.search(r'(?m)^\s*bucket\s*=\s*"tiko-tfstate-(\d{12})"', text)
+    return match[1] if match else ""
+
+
+def use_account(account):
+    """Pins the account; the key stays unresolved until preflight reads KEY_ALIAS."""
+    global ACCOUNT, ARN_PREFIX, KEY_ID, KEY_ARN
+    ACCOUNT = account
+    ARN_PREFIX = f"arn:aws:secretsmanager:{REGION}:{account}:secret:"
+    KEY_ID = "unresolved"
+    KEY_ARN = f"arn:aws:kms:{REGION}:{account}:key/{KEY_ID}"
+    EXPECTED_ARNS.clear()  # updated in place: verify_eso.py imports this same dict
+    EXPECTED_ARNS.update({name: f"{ARN_PREFIX}{name}-{suffix}" for name, suffix in SECRET_SUFFIXES.items()})
+
+
+use_account(local_account())
 APPLICATION_KEYS = {
     "TIKO_CONTEXT_KEY", "KC_ADMIN", "KC_ADMIN_PASSWORD", "PROVIDER_CLIENT_SECRET",
     "PLATFORM_CLIENT_SECRET", "RABBITMQ_USER", "RABBITMQ_PASSWORD",
@@ -225,13 +251,19 @@ def inspect_container(sm, name):
 
 
 def preflight(sts, kms, sm):
+    global KEY_ARN, KEY_ID
+    require(bool(ACCOUNT), "infra/terraform/backend.hcl (ignored by Git) must name the tiko-tfstate-<account> bucket.")
     identity = sts.get_caller_identity()
     require(identity["Account"] == ACCOUNT, "Wrong AWS account; stopped.")
     require(identity.get("Arn", "").startswith(f"arn:aws:sts::{ACCOUNT}:assumed-role/"),
             "A temporary assumed-role session is required.")
-    key = kms.describe_key(KeyId="alias/tiko-data")["KeyMetadata"]
-    require(key.get("Arn") == KEY_ARN and key.get("KeyState") == "Enabled",
+    key = kms.describe_key(KeyId=KEY_ALIAS)["KeyMetadata"]
+    require(str(key.get("Arn", "")).startswith(f"arn:aws:kms:{REGION}:{ACCOUNT}:key/")
+            and key.get("KeyState") == "Enabled",
             "Unexpected or disabled persistent encryption key.")
+    # Every container must then be encrypted with this exact key (inspect_container).
+    KEY_ARN = key["Arn"]
+    KEY_ID = KEY_ARN.rsplit("/", 1)[1]
     require(kms.get_key_rotation_status(KeyId=KEY_ARN).get("KeyRotationEnabled") is True,
             "Persistent key rotation must remain enabled.")
     return {name: inspect_container(sm, name) for name in sorted(EXPECTED_ARNS)}

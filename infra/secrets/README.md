@@ -16,7 +16,9 @@ python -m venv <private-venv-directory>
 ```
 
 The account, region, application KMS key and six exact container ARNs are pinned
-to the validated Phase 1 deployment. A replacement resource requires code review;
+to the validated Phase 1 deployment. The account id and the key id are not in Git:
+the account comes from the ignored `infra/terraform/backend.hcl`, the key from
+`alias/tiko-data`, and every container must use that key. A replacement resource requires code review;
 the tool never creates containers or keys. It never reads `.env`, takes a value
 argument, writes a value file, or uses Terraform/subprocesses to transport values.
 
