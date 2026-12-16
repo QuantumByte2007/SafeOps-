@@ -77,23 +77,31 @@ L'utilisateur SMTP n'est pas dans Terraform : son mot de passe se retrouverait d
 1. Appliquer `bootstrap` : le plan doit annoncer 5 ressources à ajouter (le domaine, 3 DKIM, DMARC) et rien d'autre.
 2. Attendre la vérification du domaine, quelques minutes en général, 72 heures au plus :
    `aws sesv2 get-email-identity --email-identity maw3id.lat --query VerificationStatus` doit répondre `SUCCESS`.
-3. Créer l'utilisateur SMTP : console SES > **SMTP settings** > **Create SMTP credentials**, nom `tiko-ses-smtp`.
-   Le mot de passe n'est affiché qu'une fois : garder la page ouverte jusqu'à l'étape 5.
-4. Restreindre ses droits. La console le met dans le groupe `AWSSESSendingGroupDoNotRename`, dont la politique
-   `AmazonSesSendingAccess` permet d'envoyer depuis n'importe quelle adresse du compte. Ce groupe est géré par AWS : ne
-   pas y toucher. Ajouter plutôt un refus sur l'utilisateur lui-même, un refus l'emportant toujours sur une
-   autorisation : IAM > **Users** > `tiko-ses-smtp` > **Add permissions** > **Create inline policy** > JSON, nom
-   `tiko-only-no-reply` :
+3. Créer l'utilisateur SMTP : console SES > **SMTP settings** > bloc **IAM SMTP credentials** > **Create IAM
+   credentials**, nom `tiko-ses-smtp`. Ne pas prendre **Mail Manager SMTP** : facturé à part, et il range le mot de
+   passe dans son propre secret. Le mot de passe n'est affiché qu'une fois : garder la page ouverte jusqu'à l'étape 5.
+4. Donner ses droits. En 2026, la console crée l'utilisateur et sa clé sans aucune autorisation d'envoi (constaté le
+   2026-12-16 : ni groupe, ni politique). IAM > **Users** > `tiko-ses-smtp` > **Add permissions** > **Create inline
+   policy** > JSON, nom `tiko-only-no-reply` : il ne peut envoyer que depuis `no-reply@maw3id.lat`, et le refus
+   reste valable même si quelqu'un l'ajoute plus tard à un groupe plus large.
 
    ```json
    {
      "Version": "2012-10-17",
-     "Statement": [{
-       "Effect": "Deny",
-       "Action": ["ses:SendEmail", "ses:SendRawEmail"],
-       "Resource": "*",
-       "Condition": {"StringNotEquals": {"ses:FromAddress": "no-reply@maw3id.lat"}}
-     }]
+     "Statement": [
+       {
+         "Effect": "Allow",
+         "Action": "ses:SendRawEmail",
+         "Resource": "*",
+         "Condition": {"StringEquals": {"ses:FromAddress": "no-reply@maw3id.lat"}}
+       },
+       {
+         "Effect": "Deny",
+         "Action": ["ses:SendEmail", "ses:SendRawEmail"],
+         "Resource": "*",
+         "Condition": {"StringNotEquals": {"ses:FromAddress": "no-reply@maw3id.lat"}}
+       }
+     ]
    }
    ```
 
