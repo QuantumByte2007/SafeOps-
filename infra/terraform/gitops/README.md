@@ -19,8 +19,8 @@ Argo CD reads the default branch. To deploy another one: `terraform apply -var r
 
 Before Tiko can start, it needs:
 
-- image tags that exist in ECR, instead of `REPLACE_WITH_GIT_SHA` in the overlay, written by a GitOps pull request
-  of the CI (CYBER-629);
+- image tags that exist in ECR, instead of `REPLACE_WITH_GIT_SHA` in the overlay, written by the GitOps pull request
+  of the `images-ecr` workflow (CYBER-629, `docs/ci-cd.md`);
 - External Secrets, its `ClusterSecretStore` `aws-secrets-manager`, and the secrets `tiko/production/application` and
   `tiko/production/ses` (CYBER-626);
 - the edge root, to be reachable from the internet.

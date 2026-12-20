@@ -36,7 +36,8 @@ donc l'utilisateur IAM `github-actions-terraform` avec une clé d'accès. C'est 
 rapport : une clé longue durée reste valable tant qu'on ne la supprime pas.
 
 - **Droits nécessaires :** envoyer des images dans les dépôts ECR `tiko/*`, rien d'autre. C'est la politique
-  `tiko-ecr-push`, créée par `infra/terraform/bootstrap/ci.tf`.
+  `tiko-ecr-push`, créée par `infra/terraform/bootstrap/ci.tf`. Le workflow `images-ecr` l'utilise pour copier les
+  images de ghcr.io vers ECR (`docs/ci-cd.md`).
 - **Clé :** créée à la main et collée directement dans les secrets du dépôt GitHub (`AWS_ACCESS_KEY_ID`,
   `AWS_SECRET_ACCESS_KEY`). Jamais dans un fichier, un message ou l'état Terraform.
 - **Région :** `eu-north-1` dans le workflow. Le compte refuse les autres régions, même avec les bons droits.
