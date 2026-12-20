@@ -14,9 +14,9 @@ Base: `feature1` at `2ed8780`. Related work: A3-8 / CYBER-598.
 
 | State | Resources | Session down |
 | --- | --- | --- |
-| `bootstrap/terraform.tfstate` | State bucket, its KMS key, budget, optional DNS | Kept, as before |
+| `bootstrap/terraform.tfstate` | State bucket, its KMS key, budget, optional DNS, ECR and its KMS key | Kept, as before |
 | **`secrets/terraform.tfstate`** | Application/data KMS key, alias, six empty secret containers | **Kept** |
-| `platform/terraform.tfstate` | EKS, nodes, ECR, ESO IAM role and Pod Identity association | Destroyed |
+| `platform/terraform.tfstate` | EKS, nodes, ESO IAM role and Pod Identity association | Destroyed |
 | `gitops/terraform.tfstate` | Argo CD and ESO Helm releases | Destroyed |
 | `data/terraform.tfstate` | RDS, security group, setup-job IAM identity | Destroyed |
 | `network/terraform.tfstate` | VPC, subnets, NAT | Destroyed |

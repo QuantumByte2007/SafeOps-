@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Creates and destroys the billed part of the environment (A2-9, CYBER-624). See docs/couts.md.
-#   bash infra/terraform/session.sh up      network, EKS and ECR, database, public HTTPS address, Argo CD and ESO
+#   bash infra/terraform/session.sh up      network, EKS, database, public HTTPS address, Argo CD and ESO
 #   bash infra/terraform/session.sh down    temporary resources only, then `check`
 #   bash infra/terraform/session.sh check   what is billed right now (read-only)
 # `up` and `down` ask for a confirmation; --yes skips it.
@@ -140,7 +140,7 @@ up() {
 
   step "network"
   terraform -chdir=network apply -input=false -auto-approve
-  step "platform: EKS and ECR, about 15 minutes"
+  step "platform: EKS, about 15 minutes"
   terraform -chdir=platform apply -input=false -auto-approve
   use_cluster
   kubectl wait --for=condition=Ready nodes --all --timeout=5m
@@ -219,7 +219,7 @@ clean_cluster() {
 
 down() {
   preflight terraform aws kubectl
-  confirm "This destroys the cluster, images and database data. Bootstrap, KMS and application secrets stay."
+  confirm "This destroys the cluster and the database data. Bootstrap (images included), KMS and application secrets stay."
 
   init_roots
   require_secrets_migration
@@ -263,7 +263,7 @@ down() {
 
 check() {
   preflight aws
-  step "temporary billed resources in $region, bootstrap and persistent secrets excepted"
+  step "temporary billed resources in $region, bootstrap (images included) and persistent secrets excepted"
   local remaining=0
   look() { # <label> <aws arguments>
     local label=$1 found
@@ -293,14 +293,15 @@ check() {
   local retained
   retained=$(awstext secretsmanager list-secrets --query "SecretList[?Tags[?Key=='project' && Value=='$project'] && Tags[?Key=='lifecycle' && Value=='persistent']].Name")
   printf 'KEPT    persistent secrets (still billed): %s\n' "${retained:-none}"
-  look "ECR repositories" ecr describe-repositories --query 'repositories[].repositoryName'
+  retained=$(awstext ecr describe-repositories --query 'repositories[].repositoryName')
+  printf 'KEPT    image repositories of bootstrap (still billed): %s\n' "$(tr -s '\t\n' '  ' <<<"${retained:-none}")"
   look "EKS logs" logs describe-log-groups --log-group-name-prefix "$log_group" --query 'logGroups[].logGroupName'
 
   if [ "$remaining" = 1 ]; then
     printf '\nResources are still billed. Outside a session, delete them: bash infra/terraform/session.sh down\n'
     return 1
   fi
-  printf '\nNo temporary resources remain. Bootstrap, security and the persistent KMS key and secrets remain, with ongoing costs.\n'
+  printf '\nNo temporary resources remain. Bootstrap (images included), security and the persistent KMS key and secrets remain, with ongoing costs.\n'
 }
 
 work=$(mktemp -d)

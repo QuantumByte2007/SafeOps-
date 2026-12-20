@@ -1,7 +1,9 @@
-# No AWS access: the providers and the platform state are mocked. Run with `terraform test`.
+# No AWS access: the providers, the platform state and the ECR repositories are mocked. Run with `terraform test`.
 
 mock_provider "aws" {
   mock_data "aws_caller_identity" { defaults = { account_id = "111122223333" } }
+  # permanent repositories of bootstrap, plus one of another project that Argo CD must ignore
+  mock_data "aws_ecr_repositories" { defaults = { names = ["tiko/queue-service", "other/app", "tiko/frontend"] } }
   mock_data "aws_eks_cluster" {
     defaults = { endpoint = "https://cluster.invalid", certificate_authority = [{ data = "dGVzdA==" }] }
   }
@@ -14,10 +16,6 @@ override_data {
   values = {
     outputs = {
       cluster_name = "tiko"
-      image_repository_urls = {
-        frontend      = "111122223333.dkr.ecr.eu-north-1.amazonaws.com/tiko/frontend"
-        queue-service = "111122223333.dkr.ecr.eu-north-1.amazonaws.com/tiko/queue-service"
-      }
     }
   }
 }
@@ -41,7 +39,7 @@ run "tiko_is_deployed_from_git" {
       "tiko/frontend=111122223333.dkr.ecr.eu-north-1.amazonaws.com/tiko/frontend:*",
       "tiko/queue-service=111122223333.dkr.ecr.eu-north-1.amazonaws.com/tiko/queue-service:*",
     ])
-    error_message = "the images come from ECR and keep the tag written in Git"
+    error_message = "the images come from the tiko ECR repositories and keep the tag written in Git"
   }
   assert {
     condition     = fileexists("../../../${yamldecode(helm_release.applications.values[0]).applications.tiko.source.path}/kustomization.yaml")

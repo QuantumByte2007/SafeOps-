@@ -3,11 +3,11 @@
 Budget alerts, remote state (S3 + locking) and the rights of the CI. Created first, by hand once,
 then managed by Terraform. Never destroyed with the rest of the environment.
 
-Jira: CYBER-624, CYBER-623 (DNS zone and certificate), CYBER-634 (sending domain), A2-1, A2-2, A2-4
+Jira: CYBER-624, CYBER-623 (DNS zone and certificate), CYBER-634 (sending domain), A2-1, A2-2, A2-4, A2-5 (images)
 
 Status: applied on 2026-12-12. Rights of the CI (A2-4): an IAM user with an access key instead of the OIDC role,
 because the project account has no "Identity providers" page. DNS zone and certificate: active since 2026-12-13.
-Sending domain: written, not applied yet.
+Sending domain: applied on 2026-12-16. Image registry: moved here from `platform` on 2026-12-20, not applied yet.
 
 ## What it creates
 
@@ -27,9 +27,13 @@ Sending domain: written, not applied yet.
 - Policy `tiko-ecr-push`, attached to the existing IAM user of GitHub Actions (`ci_user_name`): push images to
   the `tiko/*` repositories, nothing else. The user and its key are not managed here, so that the key is never in
   the state. See `docs/aws-setup.md`.
+- 10 ECR repositories `tiko/<image>` and their KMS key `alias/tiko-images`: immutable tags, scan on push, last
+  20 images kept. Permanent (`prevent_destroy`, `force_delete = false`): the image tags written in Git by the GitOps
+  pull requests keep pointing to an image after a session, and the CI can push outside a session. Argo CD finds
+  the repositories by their name, so their address, which contains the account id, stays out of Git.
 - No DynamoDB table: the other roots lock with `use_lockfile = true` (Terraform 1.10+).
 
-Cost: the KMS key and the DNS zone (0.50 USD) are billed monthly; the budget and the S3 storage of the state are negligible.
+Cost: the two KMS keys (about 1 USD each), the DNS zone (0.50 USD) and the image storage (0.10 USD per GB) are billed monthly; the budget and the S3 storage of the state are negligible.
 See `docs/aws-setup.md` (region, access, budget, tags, permanent resources).
 
 ## Run it (once)

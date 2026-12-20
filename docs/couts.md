@@ -39,7 +39,7 @@ en USD et hors taxes. Les crédits du Free Plan paient ces montants.
 | 30 jours (oubli complet) | 314 |
 
 S'y ajoutent les coûts d'usage, faibles pour une démonstration : 0,046 par Go sortant par la NAT, 0,54 par Go de
-logs EKS, 0,10 par Go et par mois d'images ECR, 0,60 par million de requêtes du WAF, 0,0076 par unité de capacité et
+logs EKS, 0,60 par million de requêtes du WAF, 0,0076 par unité de capacité et
 par heure du load balancer. Sans certificat, `up` ne crée ni le load balancer ni le WAF : 0,39 par heure.
 
 Pas encore créés, à ajouter plus tard :
@@ -48,7 +48,8 @@ Pas encore créés, à ajouter plus tard :
 |---|---|
 | Wazuh sur `m7i-flex.large` avec 50 Go de disque | 0,107 |
 
-`bootstrap` coûte environ 1 USD par mois (clé KMS), plus 0,50 avec la zone DNS. Le certificat est gratuit.
+`bootstrap` coûte environ 2 USD par mois (clés KMS de l'état et des images), plus 0,50 avec la zone DNS et 0,10
+par Go d'images ECR stockées (20 images au plus par service). Le certificat est gratuit.
 `security` (audit) coûte environ 1 USD par mois (clé KMS).
 
 ## Avant la première session
@@ -80,15 +81,15 @@ Avec `make` (Linux, macOS) : `make -C infra/terraform up`, `check` ou `down`.
 
 | Commande | Ce qu'elle fait |
 |---|---|
-| `up` | crée le réseau, EKS et ECR, puis la base, lance le job qui crée les bases des services, ajoute l'entrée publique HTTPS si le certificat est prêt, puis installe Argo CD |
+| `up` | crée le réseau et EKS, puis la base, lance le job qui crée les bases des services, ajoute l'entrée publique HTTPS si le certificat est prêt, puis installe Argo CD |
 | `check` | liste ce qui est facturé en ce moment, sans rien modifier ; échoue s'il reste quelque chose |
 | `down` | supprime les applications Argo CD, les load balancers et les volumes, détruit la base, EKS et le réseau, puis lance `check` |
 
 `up` et `down` demandent de taper `yes`, puis appliquent sans autre question. Compter environ 30 minutes pour `up`
 et 20 à 30 minutes pour `down`.
 
-Les données de la base et les images ECR sont supprimées par `down` : la CI doit renvoyer les images à la session
-suivante.
+Les données de la base sont supprimées par `down`. Les images ECR restent : elles sont dans `bootstrap`, et les versions
+écrites dans Git par les PR GitOps de la CI pointent toujours vers une image existante.
 
 ## En cas de problème
 

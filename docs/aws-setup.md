@@ -167,3 +167,4 @@ Ces ressources de `bootstrap` et de `security` restent quand l'environnement est
 | Domaine d'envoi SES et ses enregistrements DKIM | recréé, il faudrait attendre de nouveau sa vérification | gratuit (seuls les e-mails envoyés sont facturés) |
 | Trail CloudTrail, son bucket et sa clé KMS (`security`) | il doit tracer aussi la création et la destruction de l'environnement | environ 1 USD par mois (clé KMS) |
 | Budget `tiko-monthly` | il doit surveiller toutes les sessions | gratuit (budget sans action automatique) |
+| Dépôts ECR `tiko/*` et leur clé KMS | les versions d'images écrites dans Git doivent rester valables d'une session à l'autre | environ 1 USD par mois (clé KMS), plus 0,10 USD par Go d'images |
