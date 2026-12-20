@@ -12,13 +12,15 @@ Status: written, not applied yet. Needs the platform root.
 - No public address: `kubectl port-forward` only (CYBER-631).
 
 - The application `tiko`: synchronised with Git, what is removed from Git is removed from the cluster. It adds the
-  address of the ECR registry to the images, because it contains the account id. The tags stay in Git.
+  address of the ECR registry to the images, because it contains the account id: it reads the `tiko/*` repositories
+  of `bootstrap` in the account. The tags stay in Git, updated by pull requests.
 
 Argo CD reads the default branch. To deploy another one: `terraform apply -var repository_revision=<branch>`.
 
 Before Tiko can start, it needs:
 
-- image tags that exist in ECR, instead of `REPLACE_WITH_GIT_SHA` in the overlay (CYBER-629);
+- image tags that exist in ECR, instead of `REPLACE_WITH_GIT_SHA` in the overlay, written by the GitOps pull request
+  of the `images-ecr` workflow (CYBER-629, `docs/ci-cd.md`);
 - External Secrets, its `ClusterSecretStore` `aws-secrets-manager`, and the secrets `tiko/production/application` and
   `tiko/production/ses` (CYBER-626);
 - the edge root, to be reachable from the internet.

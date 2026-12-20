@@ -1,8 +1,8 @@
 # platform
 
-EKS cluster with its nodes, and the private image registry (ECR).
+EKS cluster with its nodes. The image registry (ECR) is permanent: see `bootstrap`.
 
-Jira: A2-7 (CYBER-588), A2-5 (CYBER-586), used by CYBER-629
+Jira: A2-7 (CYBER-588)
 
 Status: applied, tested and destroyed on AWS on 2026-12-12 (`docs/couts.md`). Needs the network root.
 
@@ -14,7 +14,6 @@ Status: applied, tested and destroyed on AWS on 2026-12-12 (`docs/couts.md`). Ne
 - 2 nodes in the private subnets. Every new EBS volume of the Region is encrypted, those of the pods included.
 - Add-ons: VPC CNI (applies the NetworkPolicies), CoreDNS, kube-proxy, Pod Identity agent, EBS driver with a
   default StorageClass (RabbitMQ volume).
-- 10 ECR repositories `tiko/<image>`: immutable tags, scan on push, KMS, last 20 images kept.
 
 ## Differences with the Jira tasks
 

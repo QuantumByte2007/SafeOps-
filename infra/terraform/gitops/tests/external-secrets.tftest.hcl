@@ -11,8 +11,7 @@ mock_provider "helm" {}
 
 override_data {
   target = data.terraform_remote_state.platform
-  # applications.tf also reads the image repositories of platform
-  values = { outputs = { cluster_name = "tiko", image_repository_urls = { frontend = "111122223333.dkr.ecr.eu-north-1.amazonaws.com/tiko/frontend" } } }
+  values = { outputs = { cluster_name = "tiko" } }
 }
 
 run "eso_bootstrap_uses_the_pod_identity_service_account" {

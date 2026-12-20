@@ -1,4 +1,6 @@
 # Private registry (A2-5): one repository per image, a pushed tag can never be replaced.
+# Permanent, like the rest of bootstrap: the image tags written in Git by the GitOps pull requests must still
+# point to an image after a session is destroyed, and the CI can push outside a session.
 
 data "aws_iam_policy_document" "images_key" {
   # checkov:skip=CKV_AWS_109: AWS default key policy, access is then granted through IAM
@@ -19,8 +21,14 @@ data "aws_iam_policy_document" "images_key" {
 resource "aws_kms_key" "images" {
   description             = "Encrypts the ${var.project} images in ECR"
   enable_key_rotation     = true
-  deletion_window_in_days = 7
+  deletion_window_in_days = 30
   policy                  = data.aws_iam_policy_document.images_key.json
+
+  depends_on = [aws_budgets_budget.monthly]
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_kms_alias" "images" {
@@ -33,7 +41,7 @@ resource "aws_ecr_repository" "image" {
 
   name                 = "${var.project}/${each.key}"
   image_tag_mutability = "IMMUTABLE"
-  force_delete         = true # destroyed with the environment, images included (CYBER-624)
+  force_delete         = false # a repository that still holds images is never deleted
 
   image_scanning_configuration {
     scan_on_push = true
@@ -42,6 +50,10 @@ resource "aws_ecr_repository" "image" {
   encryption_configuration {
     encryption_type = "KMS"
     kms_key         = aws_kms_key.images.arn
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 }
 
@@ -52,7 +64,7 @@ resource "aws_ecr_lifecycle_policy" "image" {
   policy = jsonencode({
     rules = [{
       rulePriority = 1
-      description  = "Keep the last 20 images"
+      description  = "Keep the last 20 images; the tags of the overlay are among the most recent"
       selection = {
         tagStatus   = "any"
         countType   = "imageCountMoreThan"

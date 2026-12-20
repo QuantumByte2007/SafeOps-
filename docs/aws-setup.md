@@ -36,7 +36,8 @@ donc l'utilisateur IAM `github-actions-terraform` avec une clé d'accès. C'est 
 rapport : une clé longue durée reste valable tant qu'on ne la supprime pas.
 
 - **Droits nécessaires :** envoyer des images dans les dépôts ECR `tiko/*`, rien d'autre. C'est la politique
-  `tiko-ecr-push`, créée par `infra/terraform/bootstrap/ci.tf`.
+  `tiko-ecr-push`, créée par `infra/terraform/bootstrap/ci.tf`. Le workflow `images-ecr` l'utilise pour copier les
+  images de ghcr.io vers ECR (`docs/ci-cd.md`).
 - **Clé :** créée à la main et collée directement dans les secrets du dépôt GitHub (`AWS_ACCESS_KEY_ID`,
   `AWS_SECRET_ACCESS_KEY`). Jamais dans un fichier, un message ou l'état Terraform.
 - **Région :** `eu-north-1` dans le workflow. Le compte refuse les autres régions, même avec les bons droits.
@@ -167,3 +168,4 @@ Ces ressources de `bootstrap` et de `security` restent quand l'environnement est
 | Domaine d'envoi SES et ses enregistrements DKIM | recréé, il faudrait attendre de nouveau sa vérification | gratuit (seuls les e-mails envoyés sont facturés) |
 | Trail CloudTrail, son bucket et sa clé KMS (`security`) | il doit tracer aussi la création et la destruction de l'environnement | environ 1 USD par mois (clé KMS) |
 | Budget `tiko-monthly` | il doit surveiller toutes les sessions | gratuit (budget sans action automatique) |
+| Dépôts ECR `tiko/*` et leur clé KMS | les versions d'images écrites dans Git doivent rester valables d'une session à l'autre | environ 1 USD par mois (clé KMS), plus 0,10 USD par Go d'images |

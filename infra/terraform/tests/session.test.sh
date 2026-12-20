@@ -182,6 +182,10 @@ aws secretsmanager create-secret --name tiko/production/ses --secret-string fixt
 run check
 check "persistent secret is reported but is not a temporary leftover" 0 "$code"
 contains "persistent cost remains visible" "KEPT    persistent secrets (still billed): tiko/production/application" "$tmp/out"
+aws ecr create-repository --repository-name tiko/frontend >/dev/null # permanent, created by bootstrap
+run check
+check "image repositories of bootstrap are not a temporary leftover" 0 "$code"
+contains "image cost remains visible" "KEPT    image repositories of bootstrap (still billed): tiko/frontend" "$tmp/out"
 
 echo "---- up"
 run up --yes

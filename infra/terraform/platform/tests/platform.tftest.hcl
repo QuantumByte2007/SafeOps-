@@ -32,18 +32,6 @@ variables {
   api_allowed_cidrs = ["203.0.113.10/32"]
 }
 
-run "images_cannot_be_overwritten" {
-  command = plan
-  assert {
-    condition     = length(aws_ecr_repository.image) == 10 && alltrue([for r in aws_ecr_repository.image : r.image_tag_mutability == "IMMUTABLE" && r.image_scanning_configuration[0].scan_on_push])
-    error_message = "A2-5: 9 services and the frontend, immutable tags, scanned on push"
-  }
-  assert {
-    condition     = aws_ecr_repository.image["api-gateway"].name == "tiko/api-gateway"
-    error_message = "the manifests expect <registry>/tiko/<service>"
-  }
-}
-
 run "pod_volumes_are_encrypted" {
   command = plan
   assert {

@@ -1,3 +1,11 @@
+# The ECR repositories are permanent (bootstrap/ecr.tf): read their names in the account, never written in Git.
+data "aws_ecr_repositories" "all" {}
+
+locals {
+  registry           = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${var.region}.amazonaws.com"
+  image_repositories = sort([for name in data.aws_ecr_repositories.all.names : name if startswith(name, "${var.project}/")])
+}
+
 # The application of infra/gitops/apps/tiko. A separate release: the Application type only exists once Argo CD
 # is installed.
 resource "helm_release" "applications" {
@@ -24,8 +32,7 @@ resource "helm_release" "applications" {
             # The address of the registry contains the account id, which stays out of Git.
             # "*" keeps the tag written in the overlay by the CI.
             images = [
-              for name, url in data.terraform_remote_state.platform.outputs.image_repository_urls :
-              "${var.project}/${name}=${url}:*"
+              for name in local.image_repositories : "${name}=${local.registry}/${name}:*"
             ]
           }
         }
