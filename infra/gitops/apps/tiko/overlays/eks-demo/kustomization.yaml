@@ -3,7 +3,6 @@ kind: Kustomization
 namespace: tiko
 resources:
 - ../prod
-- ../../base/rabbitmq
 labels:
 - pairs:
     tiko.io/environment: eks-demo

@@ -16,27 +16,55 @@ import uuid
 import warnings
 from pathlib import Path
 
-ACCOUNT = "824892928341"
 REGION = "eu-north-1"
-KEY_ID = "ee51c029-a22f-4cbf-8740-a7e592733604"
-KEY_ARN = f"arn:aws:kms:{REGION}:{ACCOUNT}:key/{KEY_ID}"
 APPLICATION = "tiko/production/application"
 SMTP = "tiko/production/ses"
-ARN_PREFIX = f"arn:aws:secretsmanager:{REGION}:{ACCOUNT}:secret:"
-EXPECTED_ARNS = {
-    "tiko/db/platform": ARN_PREFIX + "tiko/db/platform-CcjZad",
-    "tiko/db/queue": ARN_PREFIX + "tiko/db/queue-LgTHGh",
-    "tiko/db/appointments": ARN_PREFIX + "tiko/db/appointments-CcjZad",
-    "tiko/db/keycloak": ARN_PREFIX + "tiko/db/keycloak-lpHJyk",
-    APPLICATION: ARN_PREFIX + "tiko/production/application-YpNfsl",
-    SMTP: ARN_PREFIX + "tiko/production/ses-WgPUeg",
+# Team rule: the account id and the KMS key id never live in Git. The account is read from the ignored
+# infra/terraform/backend.hcl (bucket tiko-tfstate-<account>); the key is resolved from KEY_ALIAS by preflight.
+BACKEND = Path(__file__).resolve().parents[2] / "infra/terraform/backend.hcl"
+KEY_ALIAS = "alias/tiko-data"
+# Suffixes AWS added to the six Phase 1 containers: the exact ARN still proves it is the same secret.
+SECRET_SUFFIXES = {
+    "tiko/db/platform": "CcjZad",
+    "tiko/db/queue": "LgTHGh",
+    "tiko/db/appointments": "CcjZad",
+    "tiko/db/keycloak": "lpHJyk",
+    APPLICATION: "YpNfsl",
+    SMTP: "WgPUeg",
 }
+EXPECTED_ARNS = {}
+
+
+def local_account(path=BACKEND):
+    """Account named by the ignored backend.hcl, or "" when it is absent (offline plan, unit tests)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    match = re.search(r'(?m)^\s*bucket\s*=\s*"tiko-tfstate-(\d{12})"', text)
+    return match[1] if match else ""
+
+
+def use_account(account):
+    """Pins the account; the key stays unresolved until preflight reads KEY_ALIAS."""
+    global ACCOUNT, ARN_PREFIX, KEY_ID, KEY_ARN
+    ACCOUNT = account
+    ARN_PREFIX = f"arn:aws:secretsmanager:{REGION}:{account}:secret:"
+    KEY_ID = "unresolved"
+    KEY_ARN = f"arn:aws:kms:{REGION}:{account}:key/{KEY_ID}"
+    EXPECTED_ARNS.clear()  # updated in place: verify_eso.py imports this same dict
+    EXPECTED_ARNS.update({name: f"{ARN_PREFIX}{name}-{suffix}" for name, suffix in SECRET_SUFFIXES.items()})
+
+
+use_account(local_account())
 APPLICATION_KEYS = {
     "TIKO_CONTEXT_KEY", "KC_ADMIN", "KC_ADMIN_PASSWORD", "PROVIDER_CLIENT_SECRET",
     "PLATFORM_CLIENT_SECRET", "RABBITMQ_USER", "RABBITMQ_PASSWORD",
     "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET",
 }
 SMTP_KEYS = {"TIKO_SMTP_USER", "TIKO_SMTP_PASSWORD"}
+# RABBITMQ_USER is stored and checked (always "tiko") but not mapped: the in-cluster broker user is fixed in the manifests
+MAPPED_APPLICATION_KEYS = APPLICATION_KEYS - {"RABBITMQ_USER"}
 DB_PROPERTIES = {"engine", "host", "port", "dbname", "username", "password"}
 ROOT = Path(__file__).resolve().parents[2]
 MAPPING = ROOT / "infra/gitops/apps/tiko/overlays/prod/external-secret.yaml"
@@ -60,7 +88,8 @@ def mapping_contract(path=MAPPING):
         remote = item["remoteRef"]
         target = item["secretKey"]
         database_targets = {"PLATFORM": "platform", "QUEUE": "queue", "APPOINTMENTS": "appointments", "KEYCLOAK": "keycloak"}
-        expected = {key: (APPLICATION, key) for key in APPLICATION_KEYS}
+        expected = {key: (APPLICATION, key) for key in MAPPED_APPLICATION_KEYS}
+        expected["DB_HOST"] = ("tiko/db/platform", "host")  # RDS address, the services build their JDBC URL from it
         expected.update({key: (SMTP, key) for key in SMTP_KEYS})
         for prefix, database in database_targets.items():
             expected[prefix + "_DB_USER"] = ("tiko/db/" + database, "username")
@@ -71,9 +100,10 @@ def mapping_contract(path=MAPPING):
         targets.append(item["secretKey"])
     require(len(targets) == len(set(targets)) == 19, "ExternalSecret target contract changed.")
     require(set(grouped) == set(EXPECTED_ARNS), "ExternalSecret container contract changed.")
-    require(grouped[APPLICATION] == APPLICATION_KEYS and grouped[SMTP] == SMTP_KEYS,
+    require(grouped[APPLICATION] == MAPPED_APPLICATION_KEYS and grouped[SMTP] == SMTP_KEYS,
             "Operator JSON property contract changed.")
-    require(all(grouped[name] == {"username", "password"} for name in grouped if "/db/" in name),
+    require(all(grouped[name] == {"username", "password"} | ({"host"} if name == "tiko/db/platform" else set())
+                for name in grouped if "/db/" in name),
             "Database JSON property contract changed.")
     return grouped
 
@@ -221,13 +251,19 @@ def inspect_container(sm, name):
 
 
 def preflight(sts, kms, sm):
+    global KEY_ARN, KEY_ID
+    require(bool(ACCOUNT), "infra/terraform/backend.hcl (ignored by Git) must name the tiko-tfstate-<account> bucket.")
     identity = sts.get_caller_identity()
     require(identity["Account"] == ACCOUNT, "Wrong AWS account; stopped.")
     require(identity.get("Arn", "").startswith(f"arn:aws:sts::{ACCOUNT}:assumed-role/"),
             "A temporary assumed-role session is required.")
-    key = kms.describe_key(KeyId="alias/tiko-data")["KeyMetadata"]
-    require(key.get("Arn") == KEY_ARN and key.get("KeyState") == "Enabled",
+    key = kms.describe_key(KeyId=KEY_ALIAS)["KeyMetadata"]
+    require(str(key.get("Arn", "")).startswith(f"arn:aws:kms:{REGION}:{ACCOUNT}:key/")
+            and key.get("KeyState") == "Enabled",
             "Unexpected or disabled persistent encryption key.")
+    # Every container must then be encrypted with this exact key (inspect_container).
+    KEY_ARN = key["Arn"]
+    KEY_ID = KEY_ARN.rsplit("/", 1)[1]
     require(kms.get_key_rotation_status(KeyId=KEY_ARN).get("KeyRotationEnabled") is True,
             "Persistent key rotation must remain enabled.")
     return {name: inspect_container(sm, name) for name in sorted(EXPECTED_ARNS)}

@@ -4,14 +4,14 @@ EKS cluster with its nodes, and the private image registry (ECR).
 
 Jira: A2-7 (CYBER-588), A2-5 (CYBER-586), used by CYBER-629
 
-Status: written, not applied yet. Needs the network root.
+Status: applied, tested and destroyed on AWS on 2026-12-12 (`docs/couts.md`). Needs the network root.
 
 ## What it creates
 
 - EKS `tiko`, Kubernetes 1.36, standard support only. Kubernetes secrets encrypted with KMS, control plane
   logs `api`, `audit` and `authenticator` kept 7 days.
 - Kubernetes API reachable from the addresses of `api_allowed_cidrs` only, and from inside the VPC.
-- 2 nodes in the private subnets, encrypted disks.
+- 2 nodes in the private subnets. Every new EBS volume of the Region is encrypted, those of the pods included.
 - Add-ons: VPC CNI (applies the NetworkPolicies), CoreDNS, kube-proxy, Pod Identity agent, EBS driver with a
   default StorageClass (RabbitMQ volume).
 - 10 ECR repositories `tiko/<image>`: immutable tags, scan on push, KMS, last 20 images kept.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Creates and destroys the billed part of the environment (A2-9, CYBER-624). See docs/couts.md.
-#   bash infra/terraform/session.sh up      network, EKS and ECR, database
+#   bash infra/terraform/session.sh up      network, EKS and ECR, database, public HTTPS address, Argo CD and ESO
 #   bash infra/terraform/session.sh down    temporary resources only, then `check`
 #   bash infra/terraform/session.sh check   what is billed right now (read-only)
 # `up` and `down` ask for a confirmation; --yes skips it.
@@ -11,7 +11,8 @@ cd "$(dirname "$0")"
 
 project=tiko
 region=eu-north-1
-roots=(network platform gitops data) # TEMPORARY ONLY; bootstrap and secrets are persistent
+roots=(network platform data edge gitops) # TEMPORARY ONLY, creation order, destroyed in reverse; bootstrap, security and secrets are persistent
+domain=maw3id.lat                         # same as edge/variables.tf
 setup_job=../gitops/platform/db-setup
 log_group=/aws/eks/$project/cluster
 
@@ -43,16 +44,24 @@ preflight() {
     die "this AWS session is on another account than backend.hcl: check AWS_PROFILE"
 }
 
+# A home connection often changes its address, and the Kubernetes API only accepts those of terraform.tfvars.
+# Blocks larger than /32 are not compared: the answer of the cluster decides.
+check_address() { # <what to do after the correction>
+  local address
+  address=$(curl -fsS --max-time 10 https://checkip.amazonaws.com | tr -d '\r\n') || return 0
+  grep -v '^ *#' platform/terraform.tfvars | grep -oE '[0-9.]+/[0-9]+' >"$work/blocks" || true
+  if grep -qxF "$address/32" "$work/blocks" || grep -qvE '/32$' "$work/blocks"; then return 0; fi
+  die "your public address is now $address, which is not in platform/terraform.tfvars. Put $address/32 there, then $1"
+}
+
 # kubectl only ever sees this temporary file, so the contexts of the machine are never used
 use_cluster() {
-  work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
   KUBECONFIG=$work/kubeconfig
   if command -v cygpath >/dev/null; then KUBECONFIG=$(cygpath -m "$KUBECONFIG"); fi
   export KUBECONFIG
   aws eks update-kubeconfig --name "$project" --region "$region" --kubeconfig "$KUBECONFIG" >/dev/null
   kubectl get nodes --request-timeout=30s >/dev/null ||
-    die "the Kubernetes API does not answer. Is your public address still in platform/terraform.tfvars? See docs/acces-eks.md"
+    die "the Kubernetes API does not answer. If your address changed since the last apply, run: terraform -chdir=infra/terraform/platform apply, then this command again. See docs/acces-eks.md"
 }
 
 init_roots() {
@@ -118,6 +127,7 @@ up() {
   if grep -q '^[^#]*203\.0\.113\.' platform/terraform.tfvars; then
     die "platform/terraform.tfvars still has the example address: put your public address (docs/acces-eks.md)"
   fi
+  check_address "run up again"
   confirm "This creates resources billed by the hour (docs/couts.md) on the account of ${AWS_PROFILE:-the current keys}."
 
   init_roots # downloads done before anything is billed
@@ -135,13 +145,7 @@ up() {
   use_cluster
   kubectl wait --for=condition=Ready nodes --all --timeout=5m
   require_single_secret_owner
-  step "gitops: install Argo CD and ESO"
-  terraform -chdir=gitops apply -input=false -auto-approve
-  step "ESO store: controller uses EKS Pod Identity"
-  kubectl wait --for=condition=Established crd/clustersecretstores.external-secrets.io \
-    crd/externalsecrets.external-secrets.io --timeout=2m
-  kubectl apply --server-side -k ../gitops/platform/external-secrets
-  kubectl wait --for=condition=Ready clustersecretstore/aws-secrets-manager --timeout=2m
+
   step "data: RDS, about 10 minutes"
   local cluster nodes_sg
   cluster=$(terraform -chdir=platform output -raw cluster_name)
@@ -157,6 +161,21 @@ up() {
     die "the databases were not created. The environment is billed: fix and run up again, or run down"
   fi
 
+  if [ -n "$(awstext acm list-certificates --certificate-statuses ISSUED --query "CertificateSummaryList[?DomainName=='$domain'].DomainName")" ]; then
+    step "edge: HTTPS, WAF and DNS, about 5 minutes"
+    terraform -chdir=edge apply -input=false -auto-approve
+  else
+    step "edge skipped: the certificate of $domain is not issued yet (bootstrap/README.md, Domain). Run up again once it is"
+  fi
+
+  # last: what Argo CD deploys needs the databases and the target groups
+  step "gitops: Argo CD and ESO"
+  terraform -chdir=gitops apply -input=false -auto-approve
+  step "ESO store: controller uses EKS Pod Identity"
+  kubectl wait --for=condition=Established crd/clustersecretstores.external-secrets.io \
+    crd/externalsecrets.external-secrets.io --timeout=2m
+  kubectl apply --server-side -k ../gitops/platform/external-secrets
+  kubectl wait --for=condition=Ready clustersecretstore/aws-secrets-manager --timeout=2m
   step "application secrets: namespace, single controller, synchronization"
   kubectl apply -f ../gitops/apps/tiko/base/namespace.yaml
   require_single_secret_owner
@@ -175,10 +194,11 @@ clean_cluster() {
   local kind namespace name
   use_cluster
 
-  # Argo CD first, otherwise it puts back what is deleted next
-  for kind in applicationsets applications; do
-    if [ -n "$(kubectl get crd "$kind.argoproj.io" --ignore-not-found -o name)" ]; then
-      kubectl delete "$kind.argoproj.io" --all -A --timeout=5m
+  # Argo CD first, otherwise it puts back what is deleted next. Then the bindings to the load balancer, while
+  # their controller still runs: without it they can never be deleted, nor their namespace.
+  for kind in applicationsets.argoproj.io applications.argoproj.io targetgroupbindings.elbv2.k8s.aws; do
+    if [ -n "$(kubectl get crd "$kind" --ignore-not-found -o name)" ]; then
+      kubectl delete "$kind" --all -A --timeout=5m
     fi
   done
 
@@ -207,9 +227,17 @@ down() {
 
   if [ "${SKIP_KUBERNETES:-0}" = 1 ]; then
     step "Kubernetes cleanup skipped: check the load balancers and the volumes at the end"
+    # these go away with the cluster, which Terraform may not reach
+    local release
+    for release in edge/helm_release.controller gitops/helm_release.applications gitops/helm_release.argocd; do
+      if [[ "$(terraform -chdir="${release%%/*}" state list)" == *"${release#*/}"* ]]; then
+        terraform -chdir="${release%%/*}" state rm "${release#*/}"
+      fi
+    done
   elif [ "$(awstext eks list-clusters --query "contains(clusters, '$project')")" = True ]; then
     step "load balancers and volumes created by Kubernetes"
     # not `clean_cluster || ...`: bash would then ignore the errors inside the function
+    check_address "run: terraform -chdir=infra/terraform/platform apply, then down again"
     clean_cluster
   fi
 
@@ -256,6 +284,7 @@ check() {
   look "Elastic IPs" ec2 describe-addresses --query 'Addresses[].PublicIp'
   look "load balancers (ALB, NLB)" elbv2 describe-load-balancers --query 'LoadBalancers[].LoadBalancerName'
   look "load balancers (classic)" elb describe-load-balancers --query 'LoadBalancerDescriptions[].LoadBalancerName'
+  look "WAF" wafv2 list-web-acls --scope REGIONAL --query 'WebACLs[].Name'
   look "EBS volumes" ec2 describe-volumes --query 'Volumes[].VolumeId'
   look "EBS snapshots" ec2 describe-snapshots --owner-ids self --query 'Snapshots[].SnapshotId'
   look "RDS instances" rds describe-db-instances --query 'DBInstances[].DBInstanceIdentifier'
@@ -271,8 +300,11 @@ check() {
     printf '\nResources are still billed. Outside a session, delete them: bash infra/terraform/session.sh down\n'
     return 1
   fi
-  printf '\nNo temporary resources remain. Bootstrap and persistent KMS/secrets remain and have ongoing costs.\n'
+  printf '\nNo temporary resources remain. Bootstrap, security and the persistent KMS key and secrets remain, with ongoing costs.\n'
 }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
 assume_yes=0
 [ "${2:-}" = --yes ] && assume_yes=1

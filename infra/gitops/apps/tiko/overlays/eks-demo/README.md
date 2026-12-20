@@ -11,13 +11,13 @@ Production integration settings stay in prod. This explicit overlay changes:
 | Payments | Fake provider; empty Stripe properties | Stripe TEST credentials required by current app |
 | Organization email | Simulated outbox; SMTP host/from empty | SES with real SMTP credentials |
 | Keycloak SMTP | Empty config; bootstrap clears stale SMTP settings | Configured from SES properties |
-| Broker | Existing RabbitMQ manifest, port 5672, authenticated internal AMQP | Amazon MQ endpoint, port 5671/TLS |
+| Broker | Same RabbitMQ (`base/rabbitmq`), port 5672, authenticated internal AMQP, SSL explicitly off | Same in-cluster RabbitMQ (no Amazon MQ) |
 | Public access | Existing HTTPS ALB ingress, approved domains/ACM still needed | Same existing public architecture |
 | Databases | Existing RDS setup Job, verify-full + public RDS CA | Same strengthened TLS |
 
 All 19 ExternalSecret mappings are inherited unchanged. The optional property
 names must exist as empty strings when disabled, rather than be omitted. The
-four DB values remain the Job's responsibility; the complete ExternalSecret cannot
+five DB values (host included) remain the Job's responsibility; the complete ExternalSecret cannot
 be Ready until those exist. A context-only ESO test does not require this full overlay.
 
 Keycloak still requires verified email and the gateway still enforces it. With
@@ -34,10 +34,10 @@ StorageClass; account for that volume before deployment. No broker management UI
 or public broker port is exposed. A dedicated namespace-only service account has
 no API token or AWS identity.
 
-This profile removes Stripe/SMTP Internet-egress and Amazon-MQ policies, while
+This profile removes the Stripe/SMTP Internet-egress policies, while
 retaining default deny, namespace service paths, RDS egress and existing ALB rules.
 Internal AMQP and Keycloak HTTP use the existing trusted pod-network model;
-they are not claimed to be TLS-encrypted. Production MQ TLS is unchanged.
+they are not claimed to be TLS-encrypted. Prod uses the same in-cluster broker.
 
 Resolve the inherited RDS endpoint, domains, ACM ARN and ECR image/tag placeholders
 before a separately approved deployment. This is a full application profile and

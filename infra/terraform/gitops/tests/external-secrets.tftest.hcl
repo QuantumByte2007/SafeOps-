@@ -8,11 +8,11 @@ mock_provider "aws" {
   }
 }
 mock_provider "helm" {}
-mock_provider "kubernetes" {}
 
 override_data {
   target = data.terraform_remote_state.platform
-  values = { outputs = { cluster_name = "tiko" } }
+  # applications.tf also reads the image repositories of platform
+  values = { outputs = { cluster_name = "tiko", image_repository_urls = { frontend = "111122223333.dkr.ecr.eu-north-1.amazonaws.com/tiko/frontend" } } }
 }
 
 run "eso_bootstrap_uses_the_pod_identity_service_account" {

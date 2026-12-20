@@ -31,6 +31,7 @@ class DemoContractTests(unittest.TestCase):
     def test_demo_reuses_the_same_nineteen_bindings_and_has_no_plaintext_secret(self):
         source=find(self.prod,'ExternalSecret','tiko-secrets')['spec']['data']
         self.assertEqual(source,find(self.demo,'ExternalSecret','tiko-secrets')['spec']['data'])
+        # DB_HOST (RDS address) replaces RABBITMQ_USER: the broker user is fixed to tiko in the manifests
         self.assertEqual(len(source),19)
         self.assertFalse(any(d['kind']=='Secret' for d in self.demo))
         required=set()
@@ -75,16 +76,19 @@ class DemoContractTests(unittest.TestCase):
         self.assertFalse(broker['spec']['template']['spec']['automountServiceAccountToken'])
         for service in ('queue-service','appointment-service','notification-service'):
             self.assertEqual(environment(find(self.demo,'Deployment',service))['SPRING_RABBITMQ_SSL_ENABLED']['value'],'false')
-            self.assertEqual(environment(find(self.prod,'Deployment',service))['SPRING_RABBITMQ_SSL_ENABLED']['value'],'true')
+            # prod uses the same in-cluster broker (no Amazon MQ): no TLS switch on either side
+            self.assertNotIn('SPRING_RABBITMQ_SSL_ENABLED',environment(find(self.prod,'Deployment',service)))
 
     def test_all_cloud_database_consumers_verify_the_ca_and_hostname(self):
         for docs in (self.prod,self.demo):
-            settings=find(docs,'ConfigMap','tiko-config')['data']
             ca=next(d for d in docs if d['kind']=='ConfigMap' and d['metadata']['name'].startswith('rds-ca-'))
             self.assertNotIn('PRIVATE KEY',ca['data']['eu-north-1-bundle.pem'])
-            for key in ('PLATFORM_JDBC_URL','QUEUE_JDBC_URL','APPOINTMENTS_JDBC_URL','KEYCLOAK_JDBC_URL'):
-                self.assertIn('sslmode=verify-full&sslrootcert=/etc/tiko/rds/',settings[key])
             for name in ('organization-service','queue-service','appointment-service','keycloak'):
+                # the JDBC URL is built in each Deployment from DB_HOST (tiko-secrets)
+                env=environment(find(docs,'Deployment',name))
+                url=env['KC_DB_URL' if name=='keycloak' else 'SPRING_DATASOURCE_URL']['value']
+                self.assertIn('$(DB_HOST)',url)
+                self.assertIn('sslmode=verify-full&sslrootcert=/etc/tiko/rds/',url)
                 pod=find(docs,'Deployment',name)['spec']['template']['spec']
                 mount=next(v for v in pod['volumes'] if v['name']=='rds-ca')
                 self.assertEqual(mount['configMap']['name'],ca['metadata']['name'])

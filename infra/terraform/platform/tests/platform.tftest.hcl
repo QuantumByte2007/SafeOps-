@@ -44,6 +44,14 @@ run "images_cannot_be_overwritten" {
   }
 }
 
+run "pod_volumes_are_encrypted" {
+  command = plan
+  assert {
+    condition     = aws_ebs_encryption_by_default.this.enabled
+    error_message = "the EBS driver creates volumes in clear without this setting"
+  }
+}
+
 run "api_is_never_open_to_everyone" {
   command = plan
   variables { api_allowed_cidrs = ["0.0.0.0/0"] }

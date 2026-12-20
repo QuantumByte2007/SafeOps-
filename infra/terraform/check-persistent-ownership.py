@@ -34,8 +34,8 @@ def inspect(root):
     else:
         text=session.read_text(encoding='utf-8')
         roots=re.search(r'(?m)^roots=\(([^)]*)\)',text)
-        if not roots or set(roots[1].split()) != {'network','platform','gitops','data'}:
-            problems.append('Session roots must contain only the four temporary stacks.')
+        if not roots or set(roots[1].split()) != {'network','platform','data','edge','gitops'}:
+            problems.append('Session roots must contain only the five temporary stacks.')
     return problems
 
 

@@ -7,7 +7,8 @@ from pathlib import Path
 import subprocess
 import sys
 
-from initialize import (ACCOUNT, REGION, KEY_ID, APPLICATION, EXPECTED_ARNS, clients,
+import initialize as core  # ACCOUNT and KEY_ID are known only at run time (backend.hcl, preflight)
+from initialize import (REGION, APPLICATION, EXPECTED_ARNS, clients,
                         preflight, require, unique_json, InitializationError, QuietParser)
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -17,7 +18,7 @@ JOB='cloud-us4-injection-check'
 
 
 def persistent_snapshot(states):
-    return {'account':ACCOUNT,'region':REGION,'kmsKeyId':KEY_ID,
+    return {'account':core.ACCOUNT,'region':REGION,'kmsKeyId':core.KEY_ID,
             'secrets':{name:{'arn':EXPECTED_ARNS[name],
                              'versions':[[version,list(stages)] for version,stages in versions]}
                        for name,versions in states.items()}}

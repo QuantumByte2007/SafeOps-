@@ -12,10 +12,10 @@ Created for jury sessions and destroyed afterwards to control cost.
 ## Layout
 Each folder is one Terraform root. See its README for scope and linked Jira tickets.
 Order of creation: bootstrap (budget alerts first, then the state bucket), persistent secrets,
-network, platform, gitops, data, edge, security, wazuh. **Bootstrap and secrets survive sessions.**
+network, platform, data, edge, gitops, security, wazuh. **Bootstrap, secrets and security survive sessions.**
 See [CLOUD-US4](secrets/README.md) before applying or destroying an existing environment:
 older data states must hand off their KMS key and secret containers without deletion.
-`session.sh up` and `session.sh down` create and destroy network, platform, GitOps and data in the right order, and
+`session.sh up` and `session.sh down` create and destroy network, platform, data, edge and gitops in the right order, and
 `session.sh check` lists temporary leftovers and reports retained secret containers separately:
 see `docs/couts.md`. Only temporary roots may be added to its `roots` list and to `up`.
 The other roots share the backend settings in `backend.hcl` (git-ignored), written from the

@@ -78,7 +78,9 @@ class ManifestContract(unittest.TestCase):
         providers=(TERRAFORM/'gitops/providers.tf').read_text()
         self.assertNotIn('data "aws_eks_cluster_auth"',providers)
         self.assertNotIn('token =',providers)
-        self.assertEqual(providers.count('command     = "aws"'),2)
+        # only the helm provider remains (helm 3: kubernetes = { exec = { ... } }), no kubernetes provider
+        self.assertNotIn('provider "kubernetes"',providers)
+        self.assertEqual(providers.count('command     = "aws"'),1)
 
     def test_application_configmap_key_references_survive_production_merge(self):
         config=next(d for d in self.docs if d.get('kind')=='ConfigMap' and d['metadata']['name']=='tiko-config')
@@ -102,7 +104,7 @@ class SessionLifecycle(unittest.TestCase):
         self.path = Path(self.tmp.name)
         shutil.copyfile(TERRAFORM / "session.sh", self.path / "session.sh")
         shutil.copyfile(TERRAFORM / "check-persistent-ownership.py", self.path / "check-persistent-ownership.py")
-        for name in ("network", "platform", "gitops", "data", "secrets", "bin"):
+        for name in ("network", "platform", "data", "edge", "gitops", "secrets", "bin"):
             (self.path / name).mkdir()
         shutil.copyfile(TERRAFORM / "data/main.tf", self.path / "data/main.tf")
         for name in ("main.tf", "versions.tf"):
@@ -128,6 +130,8 @@ elif [ "$action" = output ]; then
   echo tiko
 fi
 ''')
+        # same address as terraform.tfvars, so check_address never calls the real service
+        self.stub("curl", 'echo 198.51.100.7\n')
         self.stub("kubectl", '''
 printf "kubectl %s\\n" "$*" >> "$TEST_CALLS"
 if [ -n "${FAIL_KUBECTL:-}" ] && [[ "$*" == *"$FAIL_KUBECTL"* ]]; then exit 1; fi
@@ -155,7 +159,7 @@ fi
     def test_down_destroys_only_temporary_roots_and_reports_retained_secrets(self):
         result, calls = self.run_session("down")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([x for x in calls.splitlines() if x.endswith(" destroy")], ["data destroy", "gitops destroy", "platform destroy", "network destroy"])
+        self.assertEqual([x for x in calls.splitlines() if x.endswith(" destroy")], ["gitops destroy", "edge destroy", "data destroy", "platform destroy", "network destroy"])
         self.assertNotIn("secrets destroy", calls)
         self.assertIn("KEPT    persistent secrets", result.stdout)
 
@@ -191,11 +195,12 @@ fi
     def test_up_installs_and_waits_for_every_secret_dependency_in_order(self):
         result,calls=self.run_session('up')
         self.assertEqual(result.returncode,0,result.stderr)
-        stages=['gitops apply','kubectl wait --for=condition=Established',
+        # Argo CD (gitops) comes last: what it deploys needs the databases and the target groups of edge
+        stages=['data apply','kubectl apply -k ../gitops/platform/db-setup',
+                'kubectl -n db-setup wait --for=condition=complete',
+                'gitops apply','kubectl wait --for=condition=Established',
                 'kubectl apply --server-side -k ../gitops/platform/external-secrets',
                 'kubectl wait --for=condition=Ready clustersecretstore/aws-secrets-manager',
-                'data apply','kubectl apply -k ../gitops/platform/db-setup',
-                'kubectl -n db-setup wait --for=condition=complete',
                 'kubectl apply -f ../gitops/apps/tiko/base/namespace.yaml',
                 'kubectl -n tiko apply --server-side -f ../gitops/apps/tiko/overlays/prod/external-secret.yaml',
                 'kubectl -n tiko wait --for=condition=Ready externalsecret/tiko-secrets']
@@ -226,11 +231,12 @@ fi
         self.assertIn('wait --for=condition=Ready externalsecret/tiko-secrets',calls)
 
     def test_failed_dependency_readiness_stops_subsequent_stages(self):
-        for failure,next_stage in [('condition=Established','data apply'),
-                                   ('clustersecretstore/aws-secrets-manager','data apply'),
-                                   ('condition=complete job/db-setup','apply --server-side -f')]:
+        for failure,next_stage in [('condition=Established','apply -f ../gitops/apps/tiko/base/namespace.yaml'),
+                                   ('clustersecretstore/aws-secrets-manager','apply -f ../gitops/apps/tiko/base/namespace.yaml'),
+                                   ('condition=complete job/db-setup','gitops apply')]:
             with self.subTest(failure=failure):
                 self.env['FAIL_KUBECTL']=failure
+                (self.path/'calls').unlink(missing_ok=True)  # each case starts from an empty call log
                 result,calls=self.run_session('up')
                 self.assertNotEqual(result.returncode,0)
                 self.assertNotIn(next_stage,calls)
